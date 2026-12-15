@@ -20,6 +20,7 @@
 | `AHFlipForever_zhCN.patch` | 相对原版 1.0.31 的统一补丁（9 个文件） |
 | `build.js` | 构建脚本：复制原版 → 应用补丁 → 输出 `dist\AHFlipForever` |
 | `scripts\make-update-prompt.js` | 生成上游版本差异的 AI 检查 prompt（供工作流使用） |
+| `.github\prompts\i-have-adhd.md` | 模型输出风格技能（来自 `ayghri/i-have-adhd`，MIT），通过 `system-file` 传给模型以缩短输出 |
 | `.github\workflows\bundle-release.yml` | 检查上游、AI 破坏性更新检查、构建并发布 Release |
 | `dist\AHFlipForever\` | 构建产物，安装到游戏的就是这个文件夹（未纳入 git） |
 

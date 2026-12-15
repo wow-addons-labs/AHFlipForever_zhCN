@@ -210,10 +210,12 @@ jobs:
         uses: ci-plugin/free-model-action@v1.0.1
         with:
           prompt-file: ${{ runner.temp }}/breaking-check-prompt.txt
+          # i-have-adhd 输出风格技能（上游 https://github.com/ayghri/i-have-adhd，MIT），缩短模型输出
+          system-file: ${{ github.workspace }}/.github/prompts/i-have-adhd.md
           soft-fail: 'true'
           max-input-chars: '60000'
-          # 免费模型带推理模式，思考 token 也计入该上限；800 会被思考耗尽导致 MAX_TOKENS。
-          max-output-tokens: '4000'
+          # 使用该 action 支持的最大输出 token 上限（推理思考 token 也计入）
+          max-output-tokens: '32000'
           # 免费模型车道较慢，给足推理和输出时间（10 分钟）
           timeout-ms: '600000'
           permission-mode: read-only

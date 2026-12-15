@@ -214,7 +214,8 @@ jobs:
           max-input-chars: '60000'
           # 免费模型带推理模式，思考 token 也计入该上限；800 会被思考耗尽导致 MAX_TOKENS。
           max-output-tokens: '4000'
-          timeout-ms: '240000'
+          # 免费模型车道较慢，给足推理和输出时间（10 分钟）
+          timeout-ms: '600000'
           permission-mode: read-only
 
       - name: Apply AI check verdict

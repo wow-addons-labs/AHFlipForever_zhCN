@@ -1,0 +1,202 @@
+name: Bundle Release
+
+on:
+  schedule:
+    # 每天 03:47 UTC（北京时间 11:47）检查一次 CurseForge 上游
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "同上游版本也强制重新构建（覆盖已有发布资产）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bundle-release
+  cancel-in-progress: false
+
+env:
+  # CurseForge 项目：AH Flip Forever
+  # https://www.curseforge.com/wow/addons/ah-flip-forever
+  CF_MOD_ID: "1799117"
+  UPSTREAM_SLUG: "ah-flip-forever"
+  ADDON_FOLDER: "AHFlipForever"
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve latest CurseForge file
+        id: cf
+        run: |
+          set -euo pipefail
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+          RESP=""
+          SOURCE=""
+          for url in \
+            "https://www.curseforge.com/api/v1/mods/${CF_MOD_ID}/files?pageSize=50&index=0" \
+            "https://api.curse.tools/v1/cf/mods/${CF_MOD_ID}/files?pageSize=50&index=0"
+          do
+            if RESP=$(curl -fsSL -A "$UA" "$url" 2>/dev/null) && [ -n "$RESP" ]; then
+              SOURCE="$url"
+              break
+            fi
+          done
+          if [ -z "$SOURCE" ]; then
+            echo "::error::无法读取 CurseForge 文件列表（主 API 与镜像都失败）"
+            exit 1
+          fi
+          FILE=$(printf '%s' "$RESP" | jq -c '[.data[] | select(.releaseType == 1)][0] // ([.data[]][0])' 2>/dev/null || true)
+          if [ -z "$FILE" ] || [ "$FILE" = "null" ]; then
+            echo "::error::无法解析 AH Flip Forever 的最新文件"
+            exit 1
+          fi
+          FILE_ID=$(printf '%s' "$FILE" | jq -r '.id // empty')
+          FILE_NAME=$(printf '%s' "$FILE" | jq -r '.fileName // empty')
+          DOWNLOAD_URL=$(printf '%s' "$FILE" | jq -r '.downloadUrl // empty')
+          if [ -z "$FILE_ID" ] || [ -z "$FILE_NAME" ]; then
+            echo "::error::最新文件缺少 id 或 fileName"
+            exit 1
+          fi
+          if [ -z "$DOWNLOAD_URL" ]; then
+            DOWNLOAD_URL="https://www.curseforge.com/api/v1/mods/${CF_MOD_ID}/files/${FILE_ID}/download"
+          fi
+          {
+            echo "file_id=$FILE_ID"
+            echo "file_name=$FILE_NAME"
+            echo "download_url=$DOWNLOAD_URL"
+            echo "source=$SOURCE"
+          } >> "$GITHUB_OUTPUT"
+          echo "上游最新文件：$FILE_NAME（$FILE_ID）"
+
+      - name: Download upstream zip
+        env:
+          DOWNLOAD_URL: ${{ steps.cf.outputs.download_url }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 -o upstream.zip "$DOWNLOAD_URL"
+          test -s upstream.zip
+          unzip -tq upstream.zip
+
+      - name: Extract and resolve version
+        id: base
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          unzip -q upstream.zip -d staging
+          rm -f upstream.zip
+          test -d "staging/${ADDON_FOLDER}"
+          TOC="staging/${ADDON_FOLDER}/${ADDON_FOLDER}.toc"
+          test -f "$TOC"
+          VERSION=$(sed -n 's/^## Version:[[:space:]]*//p' "$TOC" | head -n1 | tr -d '\r')
+          if [ -z "$VERSION" ]; then
+            echo "::error::无法从上游 TOC 解析版本号"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "上游版本：$VERSION"
+
+      - name: Check patch baseline
+        id: baseline
+        run: |
+          set -euo pipefail
+          BASELINE=$(sed -n 's/.*TARGET_UPSTREAM_VERSION[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.js | head -n1)
+          echo "baseline=${BASELINE:-unknown}" >> "$GITHUB_OUTPUT"
+          if [ "$BASELINE" != "${{ steps.base.outputs.version }}" ]; then
+            echo "::warning::补丁基准为 ${BASELINE:-unknown}，上游版本为 ${{ steps.base.outputs.version }}，新文本或改动可能尚未适配。"
+          fi
+
+      - name: Check whether this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.base.outputs.tag }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            EXISTS=true
+          else
+            EXISTS=false
+          fi
+          echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
+          if [ "$EXISTS" = "false" ] || [ "$FORCE" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build patched addon
+        id: build
+        if: steps.check.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          node build.js "staging/${ADDON_FOLDER}"
+          test -f "dist/${ADDON_FOLDER}/${ADDON_FOLDER}.toc"
+          echo "构建产物："
+          find "dist/${ADDON_FOLDER}" -maxdepth 1 -type f | sort
+
+      - name: Package bundle
+        id: zip
+        if: steps.check.outputs.run == 'true'
+        env:
+          VERSION: ${{ steps.base.outputs.version }}
+        run: |
+          set -euo pipefail
+          ZIP="AHFlipForever-${VERSION}-zhCN.zip"
+          (cd dist && zip -qr "../${ZIP}" "${ADDON_FOLDER}")
+          ls -lh "$ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update release
+        if: steps.check.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.base.outputs.tag }}
+          VERSION: ${{ steps.base.outputs.version }}
+          FILE_ID: ${{ steps.cf.outputs.file_id }}
+          FILE_NAME: ${{ steps.cf.outputs.file_name }}
+          BASELINE: ${{ steps.baseline.outputs.baseline }}
+          EXISTS: ${{ steps.check.outputs.exists }}
+          ZIP: ${{ steps.zip.outputs.zip }}
+        run: |
+          set -euo pipefail
+          {
+            echo "上游文件：${FILE_NAME}"
+            echo "https://www.curseforge.com/wow/addons/${UPSTREAM_SLUG}/files/${FILE_ID}"
+            echo
+            echo "包含："
+            echo "- AHFlipForever（上游 ${VERSION} + 本仓库补丁，简体中文汉化与增强）"
+            echo
+            echo "解压后把 AHFlipForever 文件夹放进 Interface/AddOns（覆盖原版）。SavedVariables 仍为 AHFlipForeverDB。"
+            echo "修改说明见仓库 README.md。"
+            if [ "$BASELINE" != "$VERSION" ]; then
+              echo
+              echo "> 注意：补丁基准为 ${BASELINE}，与上游 ${VERSION} 不一致。补丁虽已干净应用，但上游新增文本可能仍为英文或新功能尚未适配，请进入游戏验证。"
+            fi
+          } > release-notes.md
+          if [ "$EXISTS" = "true" ]; then
+            gh release upload "$TAG" "$ZIP" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" \
+              --title "AH Flip Forever ${VERSION} 简体中文增强版" \
+              --notes-file release-notes.md \
+              --latest \
+              --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ZIP" \
+              --title "AH Flip Forever ${VERSION} 简体中文增强版" \
+              --notes-file release-notes.md \
+              --latest \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: Skip notice
+        if: steps.check.outputs.run != 'true'
+        run: echo "${{ steps.base.outputs.tag }} 已经发布过，跳过（如仅更新补丁或本地化，请手动触发并勾选 force）。"

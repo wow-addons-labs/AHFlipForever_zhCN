@@ -1,0 +1,671 @@
+diff --git old/AHFlipForever.toc new/AHFlipForever.toc
+index 1f80613..4a6780d 100644
+--- old/AHFlipForever.toc
++++ new/AHFlipForever.toc
+@@ -1,7 +1,9 @@
+ ## Interface: 16001
+ ## Title: AH Flip Forever
++## Title-zhCN: AH Flip Forever（拍卖行捡漏助手）
+ ## Notes: Finds auction house offers that pay off by disenchanting or by selling to a vendor. Requires Auctionator. WoW Forever only.
+ ## Notes-deDE: Findet Auktionshaus-Angebote, die sich durch Entzaubern oder Händlerverkauf lohnen. Benötigt Auctionator. Nur für WoW Forever.
++## Notes-zhCN: 寻找通过分解或卖给商人即可获利的拍卖行报价。需要 Auctionator，仅支持 WoW Forever。
+ ## Author: BambyQT
+ ## X-Copyright: © 2026 BambyQT
+ ## Version: 1.0.31
+diff --git old/Buy.lua new/Buy.lua
+index 3fdbf1d..8c84248 100644
+--- old/Buy.lua
++++ new/Buy.lua
+@@ -1,5 +1,6 @@
+--- Purchase requests originate from the user's click. Scan requests remain
+--- independent and continue to observe the client's auction-house throttle.
++-- Purchase requests originate from the user's click. While a purchase is
++-- pending, Scan holds its own auction house queries so the purchase has the
++-- shared throttle to itself (see Scan:Pump and Scan:PumpMaterials).
+ local ADDON, ns = ...
+ if not ns.isForever then return end
+ 
+@@ -9,7 +10,11 @@ local Buy = {}
+ ns.Buy = Buy
+ 
+ local REQUEST_TIMEOUT = 8
+-local QUOTE_TIMEOUT = 4
++local QUOTE_TIMEOUT = 3
++-- A commodity price event carries no item ID. A quote arriving after this
++-- window may answer an earlier, already cancelled purchase, so it is never
++-- used to confirm the current one.
++local QUOTE_WINDOW = 3
+ local REFRESH_STATUS_TIMEOUT = 15
+ 
+ local function emptySession()
+@@ -221,7 +226,7 @@ function Buy:Click(hit, tab, id)
+         ns.Print(L.BUY_QUOTE_BUSY)
+         return
+     end
+-    local purchase = { hit = live, stage = live.commodity and "quote" or "item" }
++    local purchase = { hit = live, stage = live.commodity and "quote" or "item", at = GetTime() }
+     self.pending = purchase
+     arm(purchase, live.commodity and QUOTE_TIMEOUT or REQUEST_TIMEOUT)
+     if live.commodity then
+@@ -250,16 +255,33 @@ ns.RegisterEvent("COMMODITY_PRICE_UPDATED", function(_, total)
+     local purchase = Buy.pending
+     if not purchase or (purchase.stage ~= "quote" and purchase.stage ~= "confirm") then return end
+     local hit = purchase.hit
++    -- The event carries no item ID. Only the first quote answering our latest
++    -- StartCommoditiesPurchase is trustworthy; a second one, or one arriving
++    -- after the window, may answer an earlier purchase that was cancelled
++    -- after its timeout. Never confirm the current purchase with it.
++    if purchase.quoted or GetTime() - purchase.at > QUOTE_WINDOW then
++        finish(L.BUY_QUOTE_REPLACED, true)
++        ns.Scan:RefreshKey(hit.key)
++        return
++    end
++    purchase.quoted = true
+     local remaining = AH.GetQuoteDurationRemaining()
++    local ceiling
++    if type(hit.vendorUnit) == "number" and type(hit.qty) == "number" then
++        ceiling = hit.qty * hit.vendorUnit
++    end
+     if type(total) ~= "number" or total <= 0 or total > hit.total
+-        or type(hit.vendorUnit) ~= "number" or type(hit.qty) ~= "number"
+-        or total >= hit.qty * hit.vendorUnit
++        or (ceiling and total >= ceiling)
+         or total > GetMoney() or remaining <= 0 then
+         finish(L.BUY_OFFER_CHANGED, true)
+         ns.Scan:RefreshKey(hit.key)
+         return
+     end
+     purchase.stage, purchase.total = "confirm", total
++    if ns.opt.autoConfirmQuote then
++        Buy:Confirm(purchase)
++        return
++    end
+     arm(purchase, remaining)
+     ns.Fire("BUY_STATE")
+ end)
+diff --git old/Core.lua new/Core.lua
+index 9597f38..712bf55 100644
+--- old/Core.lua
++++ new/Core.lua
+@@ -18,7 +18,8 @@ local DEFAULT_OPTIONS = {
+     repeatSeconds = 120,
+     autoScanSound = false,    -- play a short native alert once per auto-scan run with hits
+     onlyAffordable = false,   -- hide offers whose total cost exceeds current player money
+-    language = "auto",        -- auto, deDE, enUS
++    autoConfirmQuote = false, -- confirm a commodity quote without a second press
++    language = "zhCN",        -- zhCN, auto, deDE, enUS
+     confirmIgnore = true,     -- ask before right-click ignores an item
+     minProfitVendor = 1,      -- copper
+     maxBuyVendor = 0,         -- copper, 0 = no limit
+@@ -141,9 +142,9 @@ function ns.Money(copper)
+     copper = math.floor(math.abs(copper) + 0.5)
+     local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+     local parts = {}
+-    if g > 0 then parts[#parts + 1] = g .. "|cffffd700g|r" end
+-    if s > 0 or g > 0 then parts[#parts + 1] = s .. "|cffc7c7cfs|r" end
+-    parts[#parts + 1] = c .. "|cffeda55fc|r"
++    if g > 0 then parts[#parts + 1] = g .. "|cffffd700" .. L.MONEY_GOLD .. "|r" end
++    if s > 0 or g > 0 then parts[#parts + 1] = s .. "|cffc7c7cf" .. L.MONEY_SILVER .. "|r" end
++    parts[#parts + 1] = c .. "|cffeda55f" .. L.MONEY_COPPER .. "|r"
+     return (neg and "-" or "") .. table.concat(parts, " ")
+ end
+ 
+diff --git old/Guard.lua new/Guard.lua
+index fc8083a..b51272c 100644
+--- old/Guard.lua
++++ new/Guard.lua
+@@ -14,10 +14,15 @@ if not ns.isForever then
+     local f = CreateFrame("Frame")
+     f:RegisterEvent("PLAYER_LOGIN")
+     f:SetScript("OnEvent", function()
+-        local de = GetLocale and GetLocale() == "deDE"
+-        local msg = de
+-            and "AH Flip Forever unterstützt ausschließlich WoW Forever (Interface 16xxx). Erkannt: %s. Das Addon bleibt deaktiviert."
+-            or "AH Flip Forever supports WoW Forever only (interface 16xxx). Detected: %s. The addon stays disabled."
++        local locale = GetLocale and GetLocale()
++        local msg
++        if locale == "deDE" then
++            msg = "AH Flip Forever unterstützt ausschließlich WoW Forever (Interface 16xxx). Erkannt: %s. Das Addon bleibt deaktiviert."
++        elseif locale == "zhCN" or locale == "zhTW" then
++            msg = "AH Flip Forever 仅支持 WoW Forever（Interface 16xxx）。检测到：%s。插件保持禁用状态。"
++        else
++            msg = "AH Flip Forever supports WoW Forever only (interface 16xxx). Detected: %s. The addon stays disabled."
++        end
+         print("|cffffd100AH Flip Forever:|r " .. msg:format(tostring(iface)))
+     end)
+ end
+diff --git old/Locales.lua new/Locales.lua
+index 88b7a23..755235b 100644
+--- old/Locales.lua
++++ new/Locales.lua
+@@ -1,4 +1,4 @@
+--- AH Flip Forever: English and German texts. English is the fallback for every key.
++-- AH Flip Forever: English, German and Simplified Chinese texts. English is the fallback for every key.
+ local ADDON, ns = ...
+ if ns.isForever == false then return end
+ 
+@@ -6,6 +6,7 @@ local enUS = {
+     STATUS_PARTIAL = "Limited detail results for %d items (at most 2000 rows / 30 pages each).",
+     YES = "yes", NO = "no", ON = "on", OFF = "off", UNKNOWN = "unknown",
+     AGE_SECONDS = "%d s", AGE_MINUTES = "%d min", AGE_HOURS = "%d h", AGE_DAYS = "%d d",
++    MONEY_GOLD = "g", MONEY_SILVER = "s", MONEY_COPPER = "c",
+ 
+     TAB_DE = "Disenchant", TAB_VENDOR = "Vendor", TAB_OPTIONS = "Options",
+     BTN_SCAN = "Start scan", BTN_ABORT = "Abort scan", BTN_PAUSE = "Pause", BTN_RESUME = "Resume",
+@@ -25,7 +26,7 @@ local enUS = {
+     TIP_SCAN = "Scans for the active tab using Auctionator's prices. Verified profitable offers appear as the scan runs.",
+     STATUS_SCOPE = "Scan target: %s",
+     TIP_PAUSE = "Pauses the addon's own browse scan. A scan run by Auctionator itself cannot be paused from here.",
+-    TIP_BUY = "Buys the selected auction. For commodities, the first press requests a quote and the second confirms the displayed price. Macro: /click [nocombat] AHFlipForeverBuyButton LeftButton",
++    TIP_BUY = "Buys the selected auction. Mouse wheel over the button works too: each notch is one press. For commodities, the first press requests a quote; the second confirms it unless automatic confirmation is enabled in Options. Macro: /click [nocombat] AHFlipForeverBuyButton LeftButton",
+     TIP_ROI = "Return on investment. Net profit divided by buy price, times 100. If you pay 2 gold and make 1 gold profit, ROI is 50%. Click to sort.",
+     BTN_BUYING = "Waiting for AH...",
+     BTN_QUOTE_WAIT = "Waiting for price…",
+@@ -53,7 +54,7 @@ local enUS = {
+     STATE_COMPLETE = "Scan complete: %d checked, hits %d disenchant / %d vendor. Data from %s.",
+     STATE_REPEAT = "Scan complete. Next scan in %d:%02d.",
+     OPT_REPEAT_SCAN = "Enable auto-scan",
+-    OPT_REPEAT_SCAN_TIP = "Repeat scans for the same tab while the auction house is open. The Auto-scan button controls the current session.",
++    OPT_REPEAT_SCAN_TIP = "Start scanning automatically when the auction house opens and repeat scans for the same tab. The Auto-scan button controls the current session.",
+     OPT_REPEAT_SECONDS = "Auto-scan interval (30 to 300 seconds)",
+     OPT_REPEAT_SECONDS_TIP = "Time to wait after a completed scan before starting the next one.",
+     BTN_AUTO_START = "Start auto-scan", BTN_AUTO_STOP = "Stop auto-scan",
+@@ -144,12 +145,12 @@ local enUS = {
+     DE_EXPORT_PREV = "Previous",
+     DE_EXPORT_NEXT = "Next",
+ 
+-    OPT_H_DISPLAY = "Display", OPT_H_SCAN = "Scan and prices", OPT_H_VENDOR = "Vendor tab", OPT_H_DE = "Disenchant tab",
++    OPT_H_DISPLAY = "Display", OPT_H_SCAN = "Scan and prices", OPT_H_BUY = "Buying", OPT_H_VENDOR = "Vendor tab", OPT_H_DE = "Disenchant tab",
+     OPT_H_INFO = "Information",
+     OPT_FONT = "Font size (10 to 100 px)",
+     OPT_FONT_TIP = "Text height in real screen pixels, independent of the UI scale. Rows, buttons, tabs and spacing follow. Columns that no longer fit move into the detail line and the offer details panel. The main panel scrolls when it gets taller than the screen. Changes apply immediately.",
+     OPT_LANG = "Language", OPT_LANG_TIP = "Automatic follows the game client. English is used when a text is missing.",
+-    LANG_AUTO = "Automatic", LANG_DE = "Deutsch", LANG_EN = "English",
++    LANG_AUTO = "Automatic", LANG_DE = "Deutsch", LANG_EN = "English", LANG_ZHCN = "简体中文",
+     OPT_CONFIRM_IGNORE = "Confirm right-click ignore",
+     OPT_CONFIRM_IGNORE_TIP = "Shows a confirmation prompt before right-clicking a result row ignores that item. Turn this off to ignore items directly on right-click.",
+     OPT_SCANMS = "Scan speed (5 to 25 ms)",
+@@ -160,6 +161,8 @@ local enUS = {
+     OPT_AUTOMAT_MIN_TIP = "When opening the auction house on the Disenchant tab (or before an auto-scan round), automatically runs a quick material price check if the saved prices are older than this interval. 0 disables periodic auto-refresh.",
+     OPT_NEUTRAL_FACTION_PRICES = "Use faction AH material prices in the neutral AH",
+     OPT_NEUTRAL_FACTION_PRICES_TIP = "Keeps faction and neutral AH material prices separate and evaluates disenchant offers in the neutral AH (Booty Bay, Gadgetzan, Everlook) using your saved faction AH material prices. Turn off to use neutral AH prices instead.",
++    OPT_AUTOCONFIRM = "Auto-confirm commodity quotes",
++    OPT_AUTOCONFIRM_TIP = "Confirms a commodity price quote automatically instead of waiting for a second press. The purchase still only goes through at or below the price shown in the list.",
+     OPT_MINPROFIT = "Minimum net profit (copper)", OPT_MINPROFIT_TIP = "Hits below this profit are hidden. 1 shows every real profit, a profit of zero never counts as a hit.",
+     OPT_MAXBUY = "Maximum buy price (copper, 0 = off)", OPT_MAXBUY_TIP = "Hides offers that cost more than this amount. For commodities, purchases are capped to this budget. 0 switches the limit off.",
+     OPT_AFFORDABLE = "Only affordable offers (<= your gold)", OPT_AFFORDABLE_TIP = "Hides offers whose total purchase price exceeds the gold on this character. Commodities are capped to your available gold.",
+@@ -204,6 +207,7 @@ local deDE = {
+     STATUS_PARTIAL = "Begrenzte Detailergebnisse bei %d Items (höchstens 2000 Zeilen / 30 Seiten je Item).",
+     YES = "ja", NO = "nein", ON = "an", OFF = "aus", UNKNOWN = "unbekannt",
+     AGE_SECONDS = "%d s", AGE_MINUTES = "%d Min", AGE_HOURS = "%d Std", AGE_DAYS = "%d T",
++    MONEY_GOLD = "g", MONEY_SILVER = "s", MONEY_COPPER = "c",
+ 
+     TAB_DE = "Entzaubern", TAB_VENDOR = "Händler", TAB_OPTIONS = "Optionen",
+     BTN_SCAN = "Scan starten", BTN_ABORT = "Scan abbrechen", BTN_PAUSE = "Pause", BTN_RESUME = "Fortsetzen",
+@@ -223,7 +227,7 @@ local deDE = {
+     TIP_SCAN = "Scannt für den aktiven Reiter mit den Preisen von Auctionator. Geprüfte profitable Angebote erscheinen während des Scans.",
+     STATUS_SCOPE = "Scanziel: %s",
+     TIP_PAUSE = "Pausiert den eigenen Browse-Scan des Addons. Ein von Auctionator selbst ausgeführter Scan lässt sich von hier nicht pausieren.",
+-    TIP_BUY = "Kauft die markierte Auktion. Bei Handelswaren fordert der erste Druck ein Preisangebot an. Der zweite bestätigt den angezeigten Preis. Makro: /click [nocombat] AHFlipForeverBuyButton LeftButton",
++    TIP_BUY = "Kauft die markierte Auktion. Das Mausrad über der Schaltfläche funktioniert ebenfalls: jede Raste ist ein Druck. Bei Handelswaren fordert der erste Druck ein Preisangebot an; der zweite bestätigt es, sofern die automatische Bestätigung in den Optionen nicht aktiv ist. Makro: /click [nocombat] AHFlipForeverBuyButton LeftButton",
+     TIP_ROI = "Rendite auf den Einkauf. Nettogewinn geteilt durch Kaufpreis, mal 100. Bei 2 Gold Kaufpreis und 1 Gold Gewinn beträgt der ROI 50 %. Klicken zum Sortieren.",
+     BTN_BUYING = "Warte auf AH...",
+     BTN_QUOTE_WAIT = "Warte auf Preis…",
+@@ -251,7 +255,7 @@ local deDE = {
+     STATE_COMPLETE = "Scan fertig: %d geprüft, Treffer %d Entzaubern / %d Händler. Datenstand %s.",
+     STATE_REPEAT = "Scan fertig. Nächster Scan in %d:%02d.",
+     OPT_REPEAT_SCAN = "Automatischen Scan aktivieren",
+-    OPT_REPEAT_SCAN_TIP = "Wiederholt den Scan für denselben Reiter, solange das Auktionshaus offen ist. Die Schaltfläche Auto-Scan steuert die laufende Sitzung.",
++    OPT_REPEAT_SCAN_TIP = "Startet den Scan beim Öffnen des Auktionshauses automatisch und wiederholt ihn für denselben Reiter. Die Schaltfläche Auto-Scan steuert die laufende Sitzung.",
+     OPT_REPEAT_SECONDS = "Auto-Scan-Intervall (30 bis 300 Sekunden)",
+     OPT_REPEAT_SECONDS_TIP = "Wartezeit nach einem abgeschlossenen Scan bis zum nächsten Start.",
+     BTN_AUTO_START = "Auto-Scan starten", BTN_AUTO_STOP = "Auto-Scan stoppen",
+@@ -342,12 +346,12 @@ local deDE = {
+     DE_EXPORT_PREV = "Zurück",
+     DE_EXPORT_NEXT = "Weiter",
+ 
+-    OPT_H_DISPLAY = "Anzeige", OPT_H_SCAN = "Scan und Preise", OPT_H_VENDOR = "Reiter Händler", OPT_H_DE = "Reiter Entzaubern",
++    OPT_H_DISPLAY = "Anzeige", OPT_H_SCAN = "Scan und Preise", OPT_H_BUY = "Kaufen", OPT_H_VENDOR = "Reiter Händler", OPT_H_DE = "Reiter Entzaubern",
+     OPT_H_INFO = "Informationen",
+     OPT_FONT = "Schriftgröße (10 bis 100 px)",
+     OPT_FONT_TIP = "Texthöhe in echten Bildschirmpixeln, unabhängig von der UI-Skalierung. Zeilen, Buttons, Reiter und Abstände passen sich an. Spalten ohne Platz wandern in die Detailzeile und das Angebotsfenster. Das Hauptfenster lässt sich bei Bedarf scrollen. Änderungen wirken sofort.",
+     OPT_LANG = "Sprache", OPT_LANG_TIP = "Automatisch folgt dem Spielclient. Fehlt ein Text, wird Englisch verwendet.",
+-    LANG_AUTO = "Automatisch", LANG_DE = "Deutsch", LANG_EN = "English",
++    LANG_AUTO = "Automatisch", LANG_DE = "Deutsch", LANG_EN = "English", LANG_ZHCN = "简体中文",
+     OPT_CONFIRM_IGNORE = "Rechtsklick-Ignorieren bestätigen",
+     OPT_CONFIRM_IGNORE_TIP = "Zeigt vor dem Ignorieren per Rechtsklick eine Bestätigungsabfrage. Ausschalten, um Gegenstände direkt per Rechtsklick zu ignorieren.",
+     OPT_SCANMS = "Scangeschwindigkeit (5 bis 25 ms)",
+@@ -358,6 +362,8 @@ local deDE = {
+     OPT_AUTOMAT_MIN_TIP = "Startet beim Öffnen des Auktionshauses im Reiter Entzaubern (oder vor einer Auto-Scan-Runde) automatisch eine kurze Materialpreis-Abfrage, sobald die gespeicherten Preise älter als dieses Intervall sind. 0 schaltet die periodische Aktualisierung aus.",
+     OPT_NEUTRAL_FACTION_PRICES = "Im neutralen AH Fraktions-Materialpreise verwenden",
+     OPT_NEUTRAL_FACTION_PRICES_TIP = "Speichert Fraktions- und Neutral-AH-Materialpreise getrennt und bewertet Entzauber-Angebote im neutralen AH (Beutebucht, Gadgetzan, Ewige Warte) anhand deiner gespeicherten Fraktions-Materialpreise. Ausschalten, um stattdessen Neutral-AH-Preise zu verwenden.",
++    OPT_AUTOCONFIRM = "Preisangebote für Handelswaren automatisch bestätigen",
++    OPT_AUTOCONFIRM_TIP = "Bestätigt das Preisangebot für Handelswaren automatisch, statt auf einen zweiten Druck zu warten. Der Kauf erfolgt weiterhin nur zum angezeigten Preis oder darunter.",
+     OPT_MINPROFIT = "Mindestgewinn netto (Kupfer)", OPT_MINPROFIT_TIP = "Treffer unter diesem Gewinn werden ausgeblendet. 1 zeigt jeden echten Gewinn, ein Gewinn von null zählt nie als Treffer.",
+     OPT_MAXBUY = "Maximaler Kaufpreis (Kupfer, 0 = aus)", OPT_MAXBUY_TIP = "Blendet Angebote aus, die mehr als diesen Betrag kosten. Bei Handelswaren wird die Kaufmenge auf dieses Budget begrenzt. 0 schaltet die Grenze aus.",
+     OPT_AFFORDABLE = "Nur bezahlbare Angebote (<= eigenes Gold)", OPT_AFFORDABLE_TIP = "Blendet Angebote aus, deren Kaufpreis das Gold dieses Charakters übersteigt. Handelswaren werden auf das vorhandene Gold begrenzt.",
+@@ -398,7 +404,208 @@ local deDE = {
+     DIAG_AUCTIONATOR_INCOMPATIBLE = "Diese Auctionator-Version hat keine Preis-API (Auctionator.API.v1). Scan und Kauf sind deaktiviert.",
+ }
+ 
+-ns.Locales = { enUS = enUS, deDE = deDE }
++local zhCN = {
++    STATUS_PARTIAL = "共 %d 个物品仅有有限的详细结果（每个物品最多 2000 行 / 30 页）。",
++    YES = "是", NO = "否", ON = "开", OFF = "关", UNKNOWN = "未知",
++    AGE_SECONDS = "%d 秒", AGE_MINUTES = "%d 分钟", AGE_HOURS = "%d 小时", AGE_DAYS = "%d 天",
++    MONEY_GOLD = "金", MONEY_SILVER = "银", MONEY_COPPER = "铜",
++
++    TAB_DE = "分解", TAB_VENDOR = "商人", TAB_OPTIONS = "选项",
++    BTN_SCAN = "开始扫描", BTN_ABORT = "中止扫描", BTN_PAUSE = "暂停", BTN_RESUME = "继续",
++    BTN_BUY = "购买", BTN_REFRESH = "刷新报价", BTN_REFRESHING = "正在刷新报价…",
++    BTN_DIAG = "输出诊断信息",
++
++    COL_ITEM = "物品", COL_QTY = "数量", COL_TOTAL = "购买总价", COL_UNIT = "单价", COL_REVENUE = "出售收入",
++    COL_PROFIT = "净利润", COL_AVG_PROFIT = "平均利润", COL_ROI = "回报率", COL_STATUS = "数据",
++    ST_CURRENT = "最新", ST_STALE = "过期", ST_ESTIMATE = "估算",
++
++    TIP_SIDETAB = "显示或隐藏 AH Flip Forever 面板。",
++    TIP_SORT = "点击按此列排序，再次点击可反向排序。",
++    TIP_STATUS_TITLE = "扫描状态",
++    UI_CREDIT = "作者 BambyQT",
++    OFFER_DETAILS = "报价详情 · %s",
++    OFFER_DETAILS_SCROLL = "按住 Shift 滚动鼠标滚轮查看更多详情",
++    TIP_SCAN = "使用 Auctionator 的价格扫描当前页签。确认有利可图的报价会在扫描过程中陆续出现。",
++    STATUS_SCOPE = "扫描目标：%s",
++    STATUS_MARKET_NEUTRAL_FACTION = "市场：中立拍卖行（使用阵营拍卖行材料价格）",
++    STATUS_MARKET_NEUTRAL_LOCAL = "市场：中立拍卖行（使用本地中立拍卖行材料价格，15% 拍卖行手续费）",
++    STATUS_NEUTRAL_CUT_SHORT = "中立拍卖行 · 15% 手续费",
++    TIP_PAUSE = "暂停插件自身的浏览扫描。Auctionator 自己发起的扫描无法从这里暂停。",
++    TIP_BUY = "购买选中的拍卖。也可以把鼠标放在按钮上滚动滚轮，每个刻度相当于按下一次。对于商品，第一次按下会请求报价；除非在选项中开启了自动确认，否则第二次按下确认报价。宏：/click [nocombat] AHFlipForeverBuyButton LeftButton",
++    TIP_ROI = "投资回报率。净利润除以购买价再乘以 100。若你花 2 金买下并赚到 1 金利润，回报率为 50%。点击可排序。",
++    BTN_BUYING = "正在等待拍卖行…",
++    BTN_QUOTE_WAIT = "正在等待价格…",
++    BTN_CONFIRM = "确认购买",
++    BUY_UNAVAILABLE = "此报价无法直接购买。",
++    BUY_TIMEOUT = "未收到购买确认。重试前请先检查邮箱。",
++    BUY_OFFER_CHANGED = "选中的报价已变化，或已不再满足价格检查。",
++    BUY_REFRESHING = "正在刷新选中的报价。刷新结果出现后再购买。",
++    BUY_REFRESH_FAILED = "拍卖行没有返回可验证的报价。请再次刷新。",
++    BUY_THROTTLED = "拍卖行暂时无法接受此请求，请稍后再试。",
++    BUY_NO_MONEY = "你没有足够的金币完成此次购买。",
++    BUY_FAILED = "拍卖行没有接受这次购买。",
++    BUY_BLOCKED = "Forever 拦截了这次购买请求。请在游戏自带的拍卖行中购买此报价。",
++    BUY_QUOTE_EXPIRED = "报价已过期。再次点击“购买”获取新报价。",
++    BUY_QUOTE_TIMEOUT = "拍卖行没有发送价格报价。点击“购买”重试。",
++    BUY_QUOTE_BUSY = "已有一个拍卖行报价正在进行，请先完成或关闭它。",
++    BUY_QUOTE_REPLACED = "另一个拍卖行请求替换了此报价。",
++    BUY_QUOTE_READY = "%s ×%d 的报价，总价 %s。",
++    BUY_SUCCESS = "已购买 %s，花费 %s。",
++
++    STATE_IDLE = "就绪。命中：分解 %d，商人 %d。",
++    STATE_SCANNING = "扫描中：已检查 %d，命中 分解 %d / 商人 %d，%d 个详情查询进行中",
++    STATE_DETAILS = "浏览完成：已检查 %d，命中 分解 %d / 商人 %d，%d 个详情待返回",
++    STATE_PAUSED = "已暂停：已检查 %d，命中 分解 %d / 商人 %d，%d 个详情查询进行中",
++    STATE_COMPLETE = "扫描完成：已检查 %d，命中 分解 %d / 商人 %d。数据时间 %s。",
++    STATE_REPEAT = "扫描完成。下次扫描：%d:%02d。",
++    OPT_REPEAT_SCAN = "启用自动扫描",
++    OPT_REPEAT_SCAN_TIP = "打开拍卖行时自动开始扫描，并在完成后对同一页签重复扫描。“自动扫描”按钮控制当前会话。",
++    OPT_REPEAT_SECONDS = "自动扫描间隔（30 到 300 秒）",
++    OPT_REPEAT_SECONDS_TIP = "一次扫描完成后，等待多久开始下一次。",
++    BTN_AUTO_START = "开始自动扫描", BTN_AUTO_STOP = "停止自动扫描",
++    BTN_MATERIALS = "扫描附魔材料", BTN_MATERIALS_RUNNING = "正在扫描材料…",
++    TIP_MATERIALS = "批量更新附魔材料价格。若有报价扫描正在运行，会先停止它。价格就绪后请开始分解扫描。",
++    STATE_MATERIALS_BROWSING = "正在扫描材料：已找到 %d / %d 个价格",
++    STATE_MATERIALS_COMPLETE = "材料扫描完成：已找到 %d / %d 个价格",
++    STATE_MATERIALS_ABORTED = "材料扫描已停止。",
++    STATE_MATERIALS_FAILED = "拍卖行没有返回材料价格，请重试。",
++    MATERIAL_UNAVAILABLE = "当前客户端不支持材料批量搜索。",
++    TIP_AUTO_SCAN = "在当前拍卖行会话中开始或停止重复扫描。需在选项中启用自动扫描后才能使用此按钮。",
++    STATE_ABORTED = "扫描已中止：已检查 %d，命中 分解 %d / 商人 %d。数据时间 %s。",
++    STATE_FAILED = "已检查 %d 条记录后扫描失败。拍卖行没有响应，请重新开始。",
++    STATUS_DRIVER = "扫描途径：%s",
++    DRIVER_AUCTIONATOR = "Auctionator 扫描，本插件读取其结果",
++    DRIVER_OWN = "插件自己的浏览查询，与共享限流协调",
++    STATUS_COUNTS = "已检查物品记录：%d。已发送详情查询：%d，失败：%d。等待物品数据：%d，等待材料价格或上架费：%d。",
++    STATUS_DETAIL_HELP = "“进行中”的计数表示有潜力的候选物品正在等待准确的买断价和数量。已验证的报价可以在扫描继续时购买。",
++    STATUS_NO_PERCENT = "扫描期间无法得知拍卖行的总量，因此不显示百分比。",
++
++    EMPTY_VENDOR = "尚未找到低于商人收购价的报价。请开始扫描。",
++    EMPTY_DE = "尚未找到有利可图的分解报价。请开始扫描。",
++    EMPTY_DE_ESTIMATES_OFF = "估算已关闭。请在选项中启用“估算模式”，以查看基于现有分解表的报价。",
++    EMPTY_DE_MISSING_VALUES = "部分候选物品缺少价格或上架费。请使用“扫描附魔材料”更新材料价格。",
++    EMPTY_DE_MISSING_FACTION_PRICES = "没有可用的阵营拍卖行材料价格。请先在阵营拍卖行扫描一次附魔材料，再评估中立拍卖行报价。",
++
++    DETAIL_NONE = "选择一个报价以查看详情并购买。",
++    DETAIL_DE = "单次分解范围 %s 到 %s，亏损概率 %.1f%%",
++    DETAIL_AGE = "数据时效 %s",
++
++    TT_AVAILABLE = "%d 个相同拍卖",
++    TT_VENDOR_UNIT = "商人单价", TT_VENDOR_NOTE = "客户端报告的该物品商人价格。卖给商人没有拍卖行手续费。",
++    TT_ITEMLEVEL = "物品等级", TT_OUTCOMES = "可能结果",
++    TT_PER_ITEM = "每次分解", TT_PURCHASE = "整笔购买（%d 件）",
++    TT_EXPECTED = "购买后的预期利润", TT_RANGE = "利润 / 亏损范围", TT_LOSS = "亏损概率",
++    TT_LOOT = "产出", TT_CHANCE = "概率", TT_RESULT_PROFIT = "每次分解的利润 / 亏损",
++    TT_NO_LOOT = "无产出", TT_MATERIAL_SOURCES = "当前材料价格来源与时效",
++    TT_BUY_TOTAL = "购买价格（总价）", TT_BUY_EACH = "每件购买价格",
++    TT_DEPOSIT_TOTAL = "上架费（上限，总价）", TT_DEPOSIT_UNKNOWN = "未知",
++    TT_UNAVAILABLE = "不可用",
++    TT_ASSUMPTIONS = "假设：拍卖行手续费 %s%%，安全折扣 %s%%，流拍次数 %d，数量：%s。退还的上架费不计成本。",
++    TT_NEUTRAL_CUT = "中立拍卖行：材料出售已按 %s%% 手续费计算。",
++    TT_CONF_CONFIRMED = "分解数据：已在 Forever 上确认。",
++    TT_CONF_ESTIMATE = "分解数据：估算值，来自经典旧世数据表，未在 Forever 上确认。",
++    TT_CONF_FOREVER_ESTIMATE = "分解数据：估算值。模型参考了 Forever 的观测数据，掉落率使用经典旧世数据表。",
++    TT_CONF_FOREVER_ITEM = "分解估算：该物品的材料概率已根据 Forever 的观测数据调整。",
++    TT_CONF_BUNDLED = "分解估算：基于 %d 次已记录的 Forever 分解，且不含回收者（Salvager）增益。",
++    TT_ESSENCE_ESTIMATE = "利润按强效魔法精华和强效星界精华中较低的估值计算。",
++    TT_CONF_USER = "分解数据：物品自定义覆盖。",
++    TT_CONF_LOCAL = "分解估算：使用当前版本 %d 次自己的分解记录加初始模型。",
++    TT_CONF_LOCAL_ONLY = "分解估算：使用当前版本 %d 次自己的分解记录。",
++    TT_CONF_LOCAL_EZ = "分解估算：使用当前版本 %d 次分解记录（含 %d 次来自 EzDisenchant）加初始模型。",
++    TT_CONF_LOCAL_EZ_ONLY = "分解估算：使用当前版本 %d 次分解记录（含 %d 次来自 EzDisenchant）。",
++    TIP_SESSION_TITLE = "拍卖行会话统计",
++    SESSION_BUY_ONE = "1 次购买",
++    SESSION_BUY_MANY = "%d 次购买",
++    SESSION_SHORT = "会话：%s · 花费 %s · 利润 %s",
++    SESSION_EMPTY = "本次拍卖行会话中还没有已确认的购买。",
++    SESSION_LINE_VENDOR = "商人：%s · 花费 %s · 净利润 %s",
++    SESSION_LINE_DE = "分解：%s · 花费 %s · 平均利润 %s（估算）",
++    SESSION_ESTIMATE_NOTE = "~ 表示估算值，因为其中包含分解购买。",
++    SESSION_RESET_HINT = "关闭或重新打开拍卖行时会自动重置。点击此处立即重置。",
++    TT_ALT_ONLY = "此角色无法分解该物品。",
++    TT_NOT_GUARANTEED = "这是期望值，并非保证的利润。单次分解也可能亏损。",
++    TT_DATA_AGE = "数据时效",
++    TT_IGNORE_HINT = "Shift + 左键：复制名称到拍卖行搜索。右键：忽略物品。",
++    IGNORE_CONFIRM_TITLE = "忽略物品",
++    IGNORE_CONFIRM_TEXT = "确定忽略 %s 吗？（页签：%s）",
++    BTN_YES = "是", BTN_NO = "否",
++    SRC_SCAN = "扫描", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "阵营拍卖行",
++    QTY_MIN = "最低数量", QTY_UNIFORM = "均匀分布（假设）",
++
++    BUY_SELECT = "请先打开 AH Flip Forever 并选择一个报价。",
++
++    MSG_AH_CLOSED = "请先打开拍卖行。", MSG_NOT_READY = "AH Flip Forever 尚未就绪，请查看 /ahflip diag。",
++    MSG_RESET = "选项已恢复为默认值。",
++    MSG_IGNORED = "已忽略 %s（%s页签）。可通过选项或 /ahflip unignore 恢复。",
++    MSG_UNIGNORED = "已清除 %d 个忽略的物品。",
++    MSG_UNIGNORED_EMPTY = "没有可清除的忽略物品。",
++    MSG_HELP = "命令：/ahflip、/ahflip buy、/ahflip scan、/ahflip stop、/ahflip diag、/ahflip export、/ahflip unignore、/ahflip reset",
++    BTN_DE_EXPORT = "导出分解观测记录",
++    DE_EXPORT_EMPTY = "没有可导出的分解观测记录。",
++    DE_EXPORT_HINT = "第 %d 页，共 %d 页。点击“选择本页”，然后按 Ctrl+C。请分享导出的每一页。",
++    DE_EXPORT_SELECT = "选择本页",
++    DE_EXPORT_PREV = "上一页",
++    DE_EXPORT_NEXT = "下一页",
++
++    OPT_H_DISPLAY = "显示", OPT_H_SCAN = "扫描与价格", OPT_H_BUY = "购买", OPT_H_VENDOR = "商人页签", OPT_H_DE = "分解页签",
++    OPT_H_INFO = "信息",
++    OPT_FONT = "字体大小（10 到 100 像素）",
++    OPT_FONT_TIP = "文字高度以真实屏幕像素为单位，不受 UI 缩放影响。行高、按钮、页签和间距都会随之调整。放不下的列会移入详情行和报价详情面板。主面板高于屏幕时可滚动。修改立即生效。",
++    OPT_LANG = "语言", OPT_LANG_TIP = "“自动”会跟随游戏客户端。缺少翻译时会使用英文。",
++    LANG_AUTO = "自动", LANG_DE = "Deutsch", LANG_EN = "English", LANG_ZHCN = "简体中文",
++    OPT_CONFIRM_IGNORE = "右键忽略时进行确认",
++    OPT_CONFIRM_IGNORE_TIP = "右键点击结果行忽略物品前，先显示确认提示。关闭后，右键会直接忽略物品。",
++    OPT_SCANMS = "扫描速度（5 到 25 毫秒）",
++    OPT_SCANMS_TIP = "本地处理收到的拍卖数据的工作间隔。值越小，命中结果出现得稍快，但每秒占用更多 CPU。它无法绕过服务器限流或 Auctionator 自身的节奏，也不保证每个间隔发送一次请求：实际速度取决于帧率和服务器响应。",
++    OPT_MAXAGE = "材料价格最长时效（小时）",
++    OPT_MAXAGE_TIP = "超过此时效的材料价格视为未知，依赖这些价格的报价不会显示为命中。Auctionator 以整天为单位报告价格时效，因此 0 天可能代表最长一天。",
++    OPT_AUTOMAT_MIN = "自动刷新附魔材料（分钟，0 = 关闭）",
++    OPT_AUTOMAT_MIN_TIP = "在拍卖行打开“分解”页签时（或自动扫描开始前），如果保存的材料价格比该间隔更旧，会自动执行一次快速材料价格检查。0 关闭定时自动刷新。",
++    OPT_NEUTRAL_FACTION_PRICES = "在中立拍卖行使用阵营拍卖行材料价格",
++    OPT_NEUTRAL_FACTION_PRICES_TIP = "分别保存阵营拍卖行与中立拍卖行的材料价格，并在中立拍卖行（藏宝海湾、加基森、永望镇）使用已保存的阵营拍卖行材料价格评估分解报价。关闭后改用中立拍卖行本地价格。",
++    OPT_MINPROFIT = "最低净利润（铜币）", OPT_MINPROFIT_TIP = "低于此利润的命中会被隐藏。1 会显示所有真实利润，利润为零永远不算命中。",
++    OPT_MAXBUY = "最高购买价（铜币，0 = 关闭）", OPT_MAXBUY_TIP = "隐藏花费高于此金额的报价。对于商品，购买数量会限制在此预算内。0 表示关闭限制。",
++    OPT_AFFORDABLE = "只显示买得起的报价（≤ 你的金币）", OPT_AFFORDABLE_TIP = "隐藏总价超过此角色金币的报价。商品购买数量会限制在你现有的金币内。",
++    OPT_AUTOCONFIRM = "自动确认商品报价",
++    OPT_AUTOCONFIRM_TIP = "商品报价到达后自动确认，不再需要第二次按下。成交价仍不会高于列表中显示的价格。",
++    OPT_AUTOSOUND = "自动扫描发现命中时播放声音", OPT_AUTOSOUND_TIP = "每次自动扫描的一轮完成或进行中、发现最新命中时，播放一次简短的游戏原生音效。",
++    OPT_MAXLOSS = "最大亏损概率（百分比）", OPT_MAXLOSS_TIP = "隐藏亏损概率高于此值的分解报价。100 表示关闭过滤；0 只显示保证盈利的估算。",
++    OPT_OFF_ZERO = "关闭",
++    BTN_CLEAR_IGNORED_VENDOR = "清除已忽略的商人物品（%d）",
++    BTN_CLEAR_IGNORED_DE = "清除已忽略的分解物品（%d）",
++    OPT_MINROI = "最低回报率（百分比）", OPT_MINROI_TIP = "净利润除以购买价。0 表示关闭过滤。",
++    OPT_ESTIMATE = "估算模式：使用未确认的分解数据表",
++    OPT_ESTIMATE_TIP = "使用经典旧世掉落率模型，并根据 Forever 的观测数据进行修正。结果会标记为估算。关闭后会隐藏估算报价。",
++    OPT_QTY = "范围内数量的处理方式", OPT_QTY_TIP = "像“1 到 2 个尘”这样的数据表条目没有确认的分布。“最低数量”是保守选择，“均匀分布”是一种假设。",
++    OPT_SAFETY = "材料价格安全折扣（百分比）", OPT_SAFETY_TIP = "在计算前降低所有材料价格。挂单价并不能证明能够卖出。",
++    OPT_CUT = "拍卖行手续费（百分比）",
++    OPT_CUT_TIP = "拍卖行从售价中抽取的比例。暴雪没有公布 Forever 的数值。5 是社区来源提到的经典旧世规则，Auctionator 对所有游戏版本也按 5% 计算。在你自己的成交确认之前，这仍是一个假设：请打开邮箱中的成交结算单，并与下方的信息对比。",
++    OPT_DURATION = "计算上架费时使用的拍卖时长", OPT_DURATION_TIP = "客户端计算材料上架费时使用的时长。小时数采用 Auctionator 为 Forever 定义的值（Source_Forever/Constants.lua），上架费由客户端自行计算。",
++    DURATION_1 = "短（2 小时）", DURATION_2 = "中（8 小时）", DURATION_3 = "长（24 小时）",
++    OPT_FAILED = "每次出售的预估流拍次数", OPT_FAILED_TIP = "0 表示假设材料第一次上架就能卖出，此时上架费会退还，不计成本。每次流拍损失一次上架费。若无法计算上架费，该报价视为未知。",
++    OPT_INFO_ACCOUNT = "所有选项按账号保存在本机。价格按拍卖行市场分别保存。",
++
++    FEE_MEASURED = "已根据你的 %d 张成交结算单测得拍卖行手续费：%.2f%% 至 %.2f%%。当前选项设为 %s%%。",
++    FEE_UNMEASURED = "拍卖行手续费：尚未看到成交结算单。当前选项值 %s%% 是一个假设。",
++
++    DIAG_HEADER = "诊断信息，版本 %s", DIAG_CLIENT = "客户端 %s，版本号 %s，接口 %s（%s）",
++    DIAG_BUILD_KNOWN = "版本号与已审查的 UI 源码一致", DIAG_BUILD_UNTESTED = "版本号与已审查的 UI 源码 %s 不同",
++    DIAG_AUCTIONATOR = "Auctionator 已加载：%s，版本 %s（已审查源码：%s）",
++    DIAG_CAPS = "拍卖行 API：%s，Auctionator 价格：%s，价格时效：%s，数据库更新：%s，上架费：%s，拍卖信息：%s，结算单：%s",
++    DIAG_ADAPTER = "Auctionator 队列：%s，扫描启动：%s，扫描模式：%s，扫描事件：%s，上次扫描途径：%s",
++    DIAG_AUCTIONATOR_NOT_FOREVER = "Auctionator 未报告 Forever（Auctionator.Constants.IsForever）。请确认已安装 Forever 版本的 Auctionator。",
++    DIAG_ENCHANTER = "角色可分解：%s",
++    DIAG_DEDATA = "分解数据：%d 条已确认规则，%d 行估算数据表，估算模式 %s",
++    DIAG_EZDE = "EzDisenchantLearnDB（只读）：当前版本 %d 次中立分解",
++    DIAG_MISSING_MATS = "当前客户端不认识的物品 ID：%s",
++    DIAG_MARKET = "价格市场：%s",
++    DIAG_SCAN = "扫描 %s：已检查 %d，已发送详情 %d，失败 %d，忽略重复 %d，等待物品数据 %d，等待价格 %d",
++    DIAG_MISSING_API = "缺少必需函数：%s",
++    DIAG_NO_AUCTIONATOR = "Auctionator 未加载。扫描和购买已停用。请安装并启用 Auctionator。",
++    DIAG_AUCTIONATOR_INCOMPATIBLE = "此 Auctionator 版本没有价格 API（Auctionator.API.v1）。扫描和购买已停用。",
++}
++
++ns.Locales = { enUS = enUS, deDE = deDE, zhCN = zhCN }
+ 
+ local current = enUS
+ ns.L = setmetatable({}, {
+@@ -416,6 +623,6 @@ function ns.ApplyLanguage()
+     local code = choice
+     if choice == "auto" then code = (GetLocale and GetLocale()) or "enUS" end
+     current = ns.Locales[code] or enUS
+-    ns.language = (current == deDE) and "deDE" or "enUS"
++    ns.language = ns.Locales[code] and code or "enUS"
+     if ns.Fire then ns.Fire("LANGUAGE") end
+ end
+diff --git old/Options.lua new/Options.lua
+index 93eae87..f00a24d 100644
+--- old/Options.lua
++++ new/Options.lua
+@@ -9,8 +9,8 @@ ns.Options = Options
+ local SPEC = {
+     { type = "header", key = "OPT_H_DISPLAY" },
+     { type = "slider", opt = "fontSize", key = "OPT_FONT", tip = "OPT_FONT_TIP" },
+-    { type = "cycle", opt = "language", key = "OPT_LANG", tip = "OPT_LANG_TIP", values = { "auto", "deDE", "enUS" },
+-        labels = { auto = "LANG_AUTO", deDE = "LANG_DE", enUS = "LANG_EN" } },
++    { type = "cycle", opt = "language", key = "OPT_LANG", tip = "OPT_LANG_TIP", values = { "auto", "zhCN", "deDE", "enUS" },
++        labels = { auto = "LANG_AUTO", zhCN = "LANG_ZHCN", deDE = "LANG_DE", enUS = "LANG_EN" } },
+     { type = "check", opt = "confirmIgnore", key = "OPT_CONFIRM_IGNORE", tip = "OPT_CONFIRM_IGNORE_TIP" },
+     { type = "header", key = "OPT_H_SCAN" },
+     { type = "slider", opt = "scanMs", key = "OPT_SCANMS", tip = "OPT_SCANMS_TIP" },
+@@ -20,6 +20,8 @@ local SPEC = {
+     { type = "check", opt = "onlyAffordable", key = "OPT_AFFORDABLE", tip = "OPT_AFFORDABLE_TIP" },
+     { type = "number", opt = "maxPriceAgeHours", key = "OPT_MAXAGE", tip = "OPT_MAXAGE_TIP" },
+     { type = "number", opt = "autoMaterialMinutes", key = "OPT_AUTOMAT_MIN", tip = "OPT_AUTOMAT_MIN_TIP" },
++    { type = "header", key = "OPT_H_BUY" },
++    { type = "check", opt = "autoConfirmQuote", key = "OPT_AUTOCONFIRM", tip = "OPT_AUTOCONFIRM_TIP" },
+     { type = "header", key = "OPT_H_VENDOR" },
+     { type = "number", opt = "minProfitVendor", key = "OPT_MINPROFIT", tip = "OPT_MINPROFIT_TIP", money = true },
+     { type = "number", opt = "maxBuyVendor", key = "OPT_MAXBUY", tip = "OPT_MAXBUY_TIP", money = true, zeroOff = true },
+diff --git old/README.md new/README.md
+index 0927251..248c890 100644
+--- old/README.md
++++ new/README.md
+@@ -24,7 +24,7 @@ Keine automatische Liveinstallation durch diese Reparatur.
+ 
+ - **Automatische Side-Tab-Ausrichtung am Auktionshaus:** Der Reiter von AH Flip Forever (`AHFlipForeverSideTab`) sucht ab `-48 px` am rechten Rand von `AuctionHouseFrame` automatisch den ersten freien Platz und reiht sich `10 px` unterhalb überlappender fremder Addon-Reiter ein (inkl. verschachtelter Container wie `AuctionHouseFrameTabSideBar` von All The Things / ATT oder Profession Shopping List / PSL sowie `UIParent`-Reitern, mit Schutz gegen verbotene Blizzard-Frames). Das Hauptfenster rückt bei breiteren Fremd-Reitern automatisch passend nach rechts; `AHFlipForeverSideTab.LayoutSideTab` steht öffentlich bereit, damit Craft Flip Forever sauber darunter mitwandert.
+ 
+-- Beim Öffnen des Auktionshauses beginnt mit sichtbarem Addon ein Scan für den gewählten Reiter. Entzaubern zeigt den erwarteten Ø Gewinn, auch ohne Verzauberkunst. Händler prüft alle Kategorien und zeigt den genauen Nettogewinn pro Angebot.
++- Ist die automatische Suche aktiviert, beginnt beim Öffnen des Auktionshauses mit sichtbarem Addon ein Scan für den gewählten Reiter. Entzaubern zeigt den erwarteten Ø Gewinn, auch ohne Verzauberkunst. Händler prüft alle Kategorien und zeigt den genauen Nettogewinn pro Angebot.
+ - Gegenstände, die laut Forever-Clientdaten (`ItemSparse`, `Flags_1 & 0x1000` / `ITEM_FLAG2_NO_VENDOR_VALUE`) oder Qualität (Legendär/Artefakt/Erbstück/Token) nicht an Händler verkauft werden können, werden im Händler-Scan ausgeschlossen — auch wenn der Client oder Tooltips einen Händlerpreis melden. Das betrifft insbesondere alle Schurkengifte, Blendungspulver, Verzauberungsmaterialien, Elementiumbarren, Handwerkererlasse und weitere markierte Gegenstände. Seit Build 71139 sind 20 Schurkengifte, Blendungspulver und Okkultes Gift I/II im Client seelengebunden; die 20 Gifte haben dort keinen Händlerpreis mehr. Sie bleiben ausgeschlossen. Server-Hotfixes ohne Client-Flag bleiben eine mögliche Grenze und müssen bei Abweichungen im Spiel geprüft werden.
+ - Der oberste aktuelle Treffer wird vorausgewählt. Du kannst eine andere Zeile anklicken. Nach einem erfolgreichen Kauf wird der nächste aktuelle Treffer markiert.
+ - Makro für **Kaufen** und **Kauf bestätigen**: `/click [nocombat] AHFlipForeverBuyButton LeftButton`. Einzelauktionen werden mit einem Druck gekauft. Bei Handelswaren fordert der erste Druck den Preis an. Sobald der Gesamtpreis und **Kauf bestätigen** angezeigt werden, drückst du dieselbe Taste erneut. Der Makroaufruf muss noch im Forever-Client geprüft werden.
+@@ -54,7 +54,7 @@ noch im tatsächlichen Forever-Client geprüft werden.
+ ## English
+ 
+ With WoW closed, extract AHFlipForever from the test ZIP into Forever's AddOns
+-directory and keep existing WTF/SavedVariables. Opening the AH with the addon visible starts a scan for the chosen tab. The AH Flip Forever side tab automatically finds the first free slot along the right edge of `AuctionHouseFrame` starting at -48 px and stacks 10 px below overlapping third-party addon tabs (including nested containers like `AuctionHouseFrameTabSideBar` used by All The Things / ATT and Profession Shopping List / PSL as well as `UIParent`-parented tabs, safely skipping forbidden Blizzard frames), nudging the docked panel clear of wider foreign tabs; `AHFlipForeverSideTab.LayoutSideTab` is exposed publicly so Craft Flip Forever stays docked cleanly below. Select an offer and press **Buy** for an individual auction. For commodities, the addon displays the checked price. Press **Confirm purchase** in the same panel. The command `/ahflip buy` uses the same purchase flow. The client decides which inputs it accepts. Disenchant displays average profit regardless of profession. Vendor checks every AH category and shows exact profit per offer. Hover over a result for the standard item tooltip and a docked offer details panel. If the details need more space, use **Shift + mouse wheel** over the row.
++directory and keep existing WTF/SavedVariables. With auto-scan enabled, opening the AH with the addon visible starts a scan for the chosen tab. The AH Flip Forever side tab automatically finds the first free slot along the right edge of `AuctionHouseFrame` starting at -48 px and stacks 10 px below overlapping third-party addon tabs (including nested containers like `AuctionHouseFrameTabSideBar` used by All The Things / ATT and Profession Shopping List / PSL as well as `UIParent`-parented tabs, safely skipping forbidden Blizzard frames), nudging the docked panel clear of wider foreign tabs; `AHFlipForeverSideTab.LayoutSideTab` is exposed publicly so Craft Flip Forever stays docked cleanly below. Select an offer and press **Buy** for an individual auction. For commodities, the addon displays the checked price. Press **Confirm purchase** in the same panel. The command `/ahflip buy` uses the same purchase flow. The client decides which inputs it accepts. Disenchant displays average profit regardless of profession. Vendor checks every AH category and shows exact profit per offer. Hover over a result for the standard item tooltip and a docked offer details panel. If the details need more space, use **Shift + mouse wheel** over the row.
+ 
+ The top current offer is selected by default. Click any other row to select it. After a successful purchase, the next current offer is highlighted. Macro for **Buy** and **Confirm purchase**: `/click [nocombat] AHFlipForeverBuyButton LeftButton`. For commodities, press once to request a price and again once the total and **Confirm purchase** are displayed. The macro still needs a live Forever client test.
+ 
+diff --git old/Scan.lua new/Scan.lua
+index d4e7946..47966e0 100644
+--- old/Scan.lua
++++ new/Scan.lua
+@@ -369,6 +369,22 @@ function Scan:SortsFor(e, keyInfo)
+     return { { sortOrder = SO.Buyout, reverseSort = false }, { sortOrder = SO.Bid, reverseSort = false } }
+ end
+ 
++-- The disenchant tab can only turn uncommon, rare and epic equipment into
++-- materials. Poor and common listings are most of the auction house and can
++-- never become a hit, so the browse query asks for those three qualities only.
++-- Forever numbers its quality filters upwards from PoorQuality (6); clients
++-- without the rarity names therefore use PoorQuality + 2 .. + 4 (the same
++-- fallback ForeverForge uses).
++local function disenchantQualityFilters()
++    local rarity = Enum and Enum.AuctionHouseFilter
++    if not rarity then return {} end
++    if rarity.UncommonQuality and rarity.RareQuality and rarity.EpicQuality then
++        return { rarity.UncommonQuality, rarity.RareQuality, rarity.EpicQuality }
++    end
++    local poor = rarity.PoorQuality or 6
++    return { poor + 2, poor + 3, poor + 4 }
++end
++
+ function Scan:PumpBrowse(t)
+     if self.browseWaiting then
+         if t - self.lastBrowseEvent <= 20 then return true end
+@@ -382,11 +398,7 @@ function Scan:PumpBrowse(t)
+     if self.needBrowse then
+         local equipmentOnly = self.mode == "de" and not next(ns.db.deOverrides) and not next(DEData.overrides)
+         local classes = equipmentOnly and DEData.equipmentClassFilters or {}
+-        local filters = {}
+-        local rarity = Enum and Enum.AuctionHouseFilter
+-        if equipmentOnly and rarity and rarity.UncommonQuality and rarity.RareQuality and rarity.EpicQuality then
+-            filters = { rarity.UncommonQuality, rarity.RareQuality, rarity.EpicQuality }
+-        end
++        local filters = equipmentOnly and disenchantQualityFilters() or {}
+         if Adapter.SendBrowse({ searchString = "", sorts = {}, filters = filters, itemClassFilters = classes }) then
+             self.needBrowse, requested = false, "initial"
+         end
+@@ -404,6 +416,11 @@ end
+ -- Sends at most one throttled message per call, alternating browse and detail work.
+ function Scan:Pump()
+     if not ns.ahOpen or self.paused then return end
++    -- A purchase is in flight (quote requested, quote waiting for its second
++    -- press, or confirm sent). Auction house queries share one throttle, so
++    -- scan sends would compete with the purchase and can replace a standing
++    -- commodity quote. Sending resumes when the purchase finishes.
++    if ns.Buy and ns.Buy.pending then return end
+     if self.driver == "own" and Adapter.IsScanning() then return end
+     local t = now()
+     local ownBrowse = self.state == "browsing" and self.driver == "own" and not self.browseDone
+@@ -1142,6 +1159,16 @@ function Scan:PumpMaterials()
+     local job = self.materialScan
+     local t = now()
+     local batch = job.batch
++    -- A purchase is in flight. Keep the throttle for it, and do not let the
++    -- pause count against the current material batch: push its deadlines so
++    -- scanning continues normally once the purchase finishes.
++    if ns.Buy and ns.Buy.pending then
++        if batch then
++            batch.deadline = t + MATERIAL_QUEUE_SECONDS
++            if batch.sentAt then batch.sentAt = t end
++        end
++        return
++    end
+     if not batch then
+         if job.nextIndex > #job.ids then
+             self:FinishMaterials(job.priced > 0 and "complete" or "failed")
+@@ -1355,7 +1382,11 @@ function Scan:Init()
+     ns.On("AUCTIONATOR_SCAN", function(what, results)
+         if Scan.materialScan then return end
+         if what == "start" and not ns.opt.panelShown then return end
+-        if what == "start" and (Scan.state ~= "browsing" or Scan.driver ~= "auctionator") and ns.ahOpen and Compat.Ready() then
++        -- Auto-scan is the only automatic start, including when Auctionator's
++        -- own scan is what starts. A manual Start scan is unaffected: it runs
++        -- before this handler sees the scan start.
++        if what == "start" and (Scan.state ~= "browsing" or Scan.driver ~= "auctionator") and ns.ahOpen
++            and Compat.Ready() and Scan.autoActive then
+             Adapter.CancelQueued()
+             local continuing = Scan.state == "browsing" or Scan.repeatTimer ~= nil
+             local mode = continuing and Scan.mode or (ns.UI and ns.UI.tab)
+@@ -1422,14 +1453,17 @@ function Scan:Init()
+             if Scan.state == "browsing" then
+                 Scan.repeatEligible = true
+                 Scan.mode = Scan.mode or mode
+-            elseif mode == "de" and not Prices.UsingFactionPricesInNeutral()
+-                and Prices.NeedsMaterialRefresh((ns.opt.autoMaterialMinutes or 0) * 60) then
+-                if not Scan:StartMaterials(mode) then
++            elseif Scan.autoActive then
++                -- Auto-scan is the only automatic start. Without it the tab
++                -- scan waits for the Start scan button.
++                if mode == "de" and not Prices.UsingFactionPricesInNeutral()
++                    and Prices.NeedsMaterialRefresh((ns.opt.autoMaterialMinutes or 0) * 60) then
++                    if not Scan:StartMaterials(mode) then
++                        Scan:Start(mode)
++                    end
++                else
+                     Scan:Start(mode)
+                 end
+-            else
+-                -- Keep an opted-in auto-scan cancellable from this panel.
+-                Scan:Start(mode)
+             end
+         end)
+     end)
+diff --git old/UI.lua new/UI.lua
+index e871872..447d48b 100644
+--- old/UI.lua
++++ new/UI.lua
+@@ -41,6 +41,13 @@ end
+ function UI:ApplyFont()
+     local file, _, flags = GameFontNormal:GetFont()
+     self.fs = self:Units(ns.opt.fontSize)
++    -- A non-Chinese client has no CJK glyphs in its default font. Use the CJK
++    -- font shipped with the client when the user selects Chinese manually.
++    local locale = GetLocale and GetLocale()
++    if ns.language == "zhCN" and locale ~= "zhCN" then
++        local ok = font:SetFont("Fonts\\ARHei.ttf", self.fs, flags or "")
++        if ok ~= false then file = "Fonts\\ARHei.ttf" end
++    end
+     font:SetFont(file, self.fs, flags or "")
+     font:SetTextColor(1, 1, 1)
+     fontGrey:SetFont(file, self.fs, flags or "")
+@@ -571,6 +578,13 @@ function UI:Create()
+     -- This global name is the public target of the addon's /click macro.
+     self.buyBtn = self:Button(footer, "BTN_BUY", function() UI:OnBuyClick() end, "AHFlipForeverBuyButton")
+     self:Tip(self.buyBtn, "BTN_BUY", "TIP_BUY")
++    -- 滚轮购买：鼠标停在按钮上时，每个滚轮刻度等同于点击一次。
++    -- 购买进行中（含等待报价）时 Buy:Click 会忽略多余刻度，不会重复下单。
++    self.buyBtn:EnableMouseWheel(true)
++    self.buyBtn:SetScript("OnMouseWheel", function()
++        if not self.buyBtn:IsEnabled() then return end
++        UI:OnBuyClick()
++    end)
+ 
+     self.optionsFrame = ns.Options:Create(content)
+ 
+@@ -613,7 +627,7 @@ function UI:MeasureColumns(listW)
+         probe:SetText(text)
+         return probe:GetStringWidth()
+     end
+-    local moneyW = width("~9999g 99s 99c") + pad
++    local moneyW = width("~9999" .. L.MONEY_GOLD .. " 99" .. L.MONEY_SILVER .. " 99" .. L.MONEY_COPPER) + pad
+     local statusW = math.max(width(L.ST_STALE), width(L.ST_ESTIMATE), width(L.ST_CURRENT)) + pad
+     local profitLabel = self.tab == "de" and L.COL_AVG_PROFIT or L.COL_PROFIT
+     self.headers.profit.text:SetText(profitLabel)
+@@ -1836,7 +1850,12 @@ end)
+ ns.On("SESSION_STATS", function()
+     if UI.panel then UI:UpdateSession() end
+ end)
+-ns.On("LANGUAGE", function() if UI.panel then UI:ApplyTexts() end end)
++ns.On("LANGUAGE", function()
++    if UI.panel then
++        UI:ApplyFont()
++        UI:ApplyTexts()
++    end
++end)
+ ns.On("IGNORE_CHANGED", function()
+     if not UI.panel then return end
+     if UI.tab == "options" then

@@ -140,6 +140,8 @@ jobs:
           set -euo pipefail
           node build.js "staging/${ADDON_FOLDER}"
           test -f "dist/${ADDON_FOLDER}/${ADDON_FOLDER}.toc"
+          grep -q '^## Title-zhCN:' "dist/${ADDON_FOLDER}/${ADDON_FOLDER}.toc"
+          grep -q 'zhCN = {' "dist/${ADDON_FOLDER}/Locales.lua"
           echo "构建产物："
           find "dist/${ADDON_FOLDER}" -maxdepth 1 -type f | sort
 

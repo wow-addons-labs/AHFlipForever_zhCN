@@ -37,9 +37,14 @@ fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(path.dirname(outDir), { recursive: true });
 fs.cpSync(upstreamDir, outDir, { recursive: true });
 
+// 产物目录可能位于本项目 git 仓库内部；禁止 git 向上发现仓库，
+// 否则 git apply 会按仓库根目录解析路径而静默跳过所有文件。
+const gitEnv = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(outDir) };
+
 const apply = spawnSync("git", ["apply", "-p1", "--whitespace=nowarn", patchFile], {
     cwd: outDir,
     encoding: "utf8",
+    env: gitEnv,
 });
 
 if (apply.error) {
@@ -50,6 +55,18 @@ if (apply.status !== 0) {
     fs.rmSync(outDir, { recursive: true, force: true });
     console.error(apply.stderr || apply.stdout || "");
     fail("补丁未完全应用。原版可能已更新，请对照 AHFlipForever_zhCN.patch 调整。");
+}
+
+// 反向校验：确认补丁确实写入了产物，而不是被 git 静默忽略。
+const verify = spawnSync("git", ["apply", "-R", "--check", "-p1", "--whitespace=nowarn", patchFile], {
+    cwd: outDir,
+    encoding: "utf8",
+    env: gitEnv,
+});
+if (verify.error || verify.status !== 0) {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    if (verify.stderr) console.error(verify.stderr);
+    fail("补丁校验失败：产物中未检测到已应用的补丁。");
 }
 
 console.log("完成: " + outDir);

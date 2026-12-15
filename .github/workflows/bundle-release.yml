@@ -52,7 +52,8 @@ jobs:
             echo "::error::无法读取 CurseForge 文件列表（主 API 与镜像都失败）"
             exit 1
           fi
-          FILE=$(printf '%s' "$RESP" | jq -c '[.data[] | select(.releaseType == 1)][0] // ([.data[]][0])' 2>/dev/null || true)
+          FILES=$(printf '%s' "$RESP" | jq -c '[.data[]] | sort_by(.id) | reverse' 2>/dev/null || true)
+          FILE=$(printf '%s' "$FILES" | jq -c '([.[] | select(.releaseType == 1)][0]) // (.[0]) // empty' 2>/dev/null || true)
           if [ -z "$FILE" ] || [ "$FILE" = "null" ]; then
             echo "::error::无法解析 AH Flip Forever 的最新文件"
             exit 1
@@ -67,13 +68,23 @@ jobs:
           if [ -z "$DOWNLOAD_URL" ]; then
             DOWNLOAD_URL="https://www.curseforge.com/api/v1/mods/${CF_MOD_ID}/files/${FILE_ID}/download"
           fi
+          # 上一版正式文件（用于生成上游 diff 做破坏性更新检查）
+          PREV_FILE_ID=$(printf '%s' "$FILES" | jq -r '[.[] | select(.releaseType == 1)][1].id // empty')
+          PREV_FILE_NAME=$(printf '%s' "$FILES" | jq -r '[.[] | select(.releaseType == 1)][1].fileName // empty')
+          PREV_DOWNLOAD_URL=$(printf '%s' "$FILES" | jq -r '[.[] | select(.releaseType == 1)][1].downloadUrl // empty')
           {
             echo "file_id=$FILE_ID"
             echo "file_name=$FILE_NAME"
             echo "download_url=$DOWNLOAD_URL"
             echo "source=$SOURCE"
+            echo "prev_file_id=$PREV_FILE_ID"
+            echo "prev_file_name=$PREV_FILE_NAME"
+            echo "prev_download_url=$PREV_DOWNLOAD_URL"
           } >> "$GITHUB_OUTPUT"
           echo "上游最新文件：$FILE_NAME（$FILE_ID）"
+          if [ -n "$PREV_FILE_ID" ]; then
+            echo "上一版文件：${PREV_FILE_NAME:-unknown}（${PREV_FILE_ID}）"
+          fi
 
       - name: Download upstream zip
         env:
@@ -131,6 +142,121 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 以下破坏性更新检查只在发现新上游版本时运行；任何下载/生成/模型异常都放行发布，
+      # 只有模型明确回答 BREAKING: YES 才终止工作流。
+      - name: Download previous upstream release
+        id: prev
+        if: steps.check.outputs.run == 'true' && steps.check.outputs.exists == 'false'
+        env:
+          PREV_FILE_ID: ${{ steps.cf.outputs.prev_file_id }}
+          PREV_FILE_NAME: ${{ steps.cf.outputs.prev_file_name }}
+          PREV_DOWNLOAD_URL: ${{ steps.cf.outputs.prev_download_url }}
+        run: |
+          set -euo pipefail
+          skip() {
+            echo "::warning::$1，跳过破坏性更新检查，继续发布。"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ -z "${PREV_FILE_ID:-}" ]; then
+            skip "没有找到上一版上游文件"
+          fi
+          if [ -z "${PREV_DOWNLOAD_URL:-}" ]; then
+            PREV_DOWNLOAD_URL="https://www.curseforge.com/api/v1/mods/${CF_MOD_ID}/files/${PREV_FILE_ID}/download"
+          fi
+          if ! curl -fsSL --retry 3 --retry-delay 2 -o prev.zip "$PREV_DOWNLOAD_URL"; then
+            skip "上一版上游文件下载失败"
+          fi
+          if ! unzip -tq prev.zip >/dev/null 2>&1; then
+            skip "上一版上游 zip 校验失败"
+          fi
+          rm -rf staging_prev
+          mkdir -p staging_prev
+          if ! unzip -q prev.zip -d staging_prev; then
+            skip "上一版上游 zip 解压失败"
+          fi
+          rm -f prev.zip
+          if [ ! -d "staging_prev/${ADDON_FOLDER}" ]; then
+            skip "上一版上游 zip 中缺少 ${ADDON_FOLDER} 目录"
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+          echo "上一版上游文件：${PREV_FILE_NAME:-unknown}（${PREV_FILE_ID}）"
+
+      - name: Build breaking-change prompt
+        id: prompt
+        if: steps.check.outputs.run == 'true' && steps.check.outputs.exists == 'false' && steps.prev.outputs.available == 'true'
+        env:
+          VERSION: ${{ steps.base.outputs.version }}
+          BASELINE: ${{ steps.baseline.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          PROMPT="$RUNNER_TEMP/breaking-check-prompt.txt"
+          PREV_TOC="staging_prev/${ADDON_FOLDER}/${ADDON_FOLDER}.toc"
+          PREV_VERSION=$(sed -n 's/^## Version:[[:space:]]*//p' "$PREV_TOC" | head -n1 | tr -d '\r')
+          if node scripts/make-update-prompt.js "staging_prev/${ADDON_FOLDER}" "staging/${ADDON_FOLDER}" "$PROMPT" "${PREV_VERSION:-unknown}" "$VERSION" "$BASELINE"; then
+            if [ -s "$PROMPT" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "::warning::生成破坏性更新检查 prompt 失败，跳过检查，继续发布。"
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+
+      - name: AI breaking-change check
+        id: ai
+        if: steps.prompt.outputs.ready == 'true'
+        uses: ci-plugin/free-model-action@v1
+        with:
+          prompt-file: ${{ runner.temp }}/breaking-check-prompt.txt
+          soft-fail: 'true'
+          max-input-chars: '60000'
+          max-output-tokens: '800'
+          timeout-ms: '240000'
+          permission-mode: read-only
+
+      - name: Apply AI check verdict
+        if: steps.prompt.outputs.ready == 'true'
+        env:
+          AI_OK: ${{ steps.ai.outputs.ok }}
+          AI_TEXT: ${{ steps.ai.outputs.text }}
+          AI_RESULT: ${{ steps.ai.outputs.result-file }}
+        run: |
+          set -euo pipefail
+          verdict="UNKNOWN"
+          text=""
+          if [ "${AI_OK:-}" = "true" ]; then
+            text="${AI_TEXT:-}"
+            if [ -n "${AI_RESULT:-}" ] && [ -f "$AI_RESULT" ]; then
+              parsed=$(jq -r '.text // empty' "$AI_RESULT" 2>/dev/null || true)
+              if [ -n "$parsed" ]; then
+                text="$parsed"
+              fi
+            fi
+            {
+              echo "### AI 破坏性更新检查"
+              echo
+              echo '```'
+              printf '%s\n' "$text"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY" || true
+            # 仅当首个非空行明确给出 BREAKING: YES 时才终止；其它任何情况（失败、格式不符、含糊）都继续发布。
+            first=$(printf '%s\n' "$text" | tr -d '\r' | sed '/^[[:space:]]*```*[[:space:]]*$/d' | sed -n '/[^[:space:]]/{p;q}')
+            norm=$(printf '%s' "$first" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^[#*_`>~-]+[[:space:]]*//; s/[[:space:]]*[`*_~]+$//')
+            upper=$(printf '%s' "$norm" | tr '[:lower:]' '[:upper:]')
+            if printf '%s' "$upper" | grep -Eq '^BREAKING:[[:space:]]*YES([^A-Z]|$)'; then
+              verdict="YES"
+            elif printf '%s' "$upper" | grep -Eq '^BREAKING:[[:space:]]*NO([^A-Z]|$)'; then
+              verdict="NO"
+            fi
+          else
+            echo "::warning::AI 检查未正常返回（ok=${AI_OK:-unknown}），视为没有明确破坏性结论，继续发布。"
+          fi
+          echo "AI 检查判定：$verdict"
+          if [ "$verdict" = "YES" ]; then
+            echo "::error::AI 检查明确判定上游更新存在破坏性变更，终止工作流，不发布新版本。请人工检查上游改动并适配补丁后再发布。"
+            exit 1
           fi
 
       - name: Build patched addon

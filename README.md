@@ -5,8 +5,12 @@
 
 - 上游发布页：<https://www.curseforge.com/wow/addons/ah-flip-forever>（CurseForge 项目 ID `1799117`）
 - GitHub Actions `Bundle Release` 工作流会在每天定时检查 CurseForge 上游：
-  发现新版本后下载原版、执行 `build.js` 套用补丁并发布 `v<版本>` Release（资产 `AHFlipForever-<版本>-zhCN.zip`）。
-  也可在 Actions 页面手动触发；勾选 `force` 可在同版本下强制重新构建并覆盖已有资产。
+  发现新版本后先对比上一版与新版上游并调用
+  [`ci-plugin/free-model-action`](https://github.com/ci-plugin/free-model-action)
+  检查是否有破坏性更新；只有模型明确回复 `BREAKING: YES` 才终止工作流、不发布新版本。
+  模型调用失败、输出格式不符或判断为 `NO` 时都继续执行 `build.js` 套用补丁并发布
+  `v<版本>` Release（资产 `AHFlipForever-<版本>-zhCN.zip`）。
+  也可在 Actions 页面手动触发；勾选 `force` 可在同版本下强制重新构建并覆盖已有资产（同版本重建不做 AI 检查）。
   若上游改动导致补丁无法应用，工作流会失败并停止发布，需要按下面步骤手工适配。
 
 ## 目录结构
@@ -15,7 +19,9 @@
 | --- | --- |
 | `AHFlipForever_zhCN.patch` | 相对原版 1.0.31 的统一补丁（9 个文件） |
 | `build.js` | 构建脚本：复制原版 → 应用补丁 → 输出 `dist\AHFlipForever` |
-| `dist\AHFlipForever\` | 构建产物，安装到游戏的就是这个文件夹 |
+| `scripts\make-update-prompt.js` | 生成上游版本差异的 AI 检查 prompt（供工作流使用） |
+| `.github\workflows\bundle-release.yml` | 检查上游、AI 破坏性更新检查、构建并发布 Release |
+| `dist\AHFlipForever\` | 构建产物，安装到游戏的就是这个文件夹（未纳入 git） |
 
 ## 构建 / 安装
 

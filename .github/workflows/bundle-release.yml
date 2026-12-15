@@ -207,12 +207,13 @@ jobs:
       - name: AI breaking-change check
         id: ai
         if: steps.prompt.outputs.ready == 'true'
-        uses: ci-plugin/free-model-action@v1
+        uses: ci-plugin/free-model-action@v1.0.1
         with:
           prompt-file: ${{ runner.temp }}/breaking-check-prompt.txt
           soft-fail: 'true'
           max-input-chars: '60000'
-          max-output-tokens: '800'
+          # 免费模型带推理模式，思考 token 也计入该上限；800 会被思考耗尽导致 MAX_TOKENS。
+          max-output-tokens: '4000'
           timeout-ms: '240000'
           permission-mode: read-only
 
@@ -221,6 +222,7 @@ jobs:
         env:
           AI_OK: ${{ steps.ai.outputs.ok }}
           AI_TEXT: ${{ steps.ai.outputs.text }}
+          AI_FINISH: ${{ steps.ai.outputs.finish }}
           AI_RESULT: ${{ steps.ai.outputs.result-file }}
         run: |
           set -euo pipefail
@@ -251,7 +253,16 @@ jobs:
               verdict="NO"
             fi
           else
-            echo "::warning::AI 检查未正常返回（ok=${AI_OK:-unknown}），视为没有明确破坏性结论，继续发布。"
+            code=""
+            msg=""
+            if [ -n "${AI_RESULT:-}" ] && [ -f "$AI_RESULT" ]; then
+              code=$(jq -r '.code // empty' "$AI_RESULT" 2>/dev/null || true)
+              msg=$(jq -r '.message // empty' "$AI_RESULT" 2>/dev/null || true)
+            fi
+            echo "::warning::AI 检查未正常返回（ok=${AI_OK:-unknown}, finish=${AI_FINISH:-unknown}${code:+, code=$code}），视为没有明确破坏性结论，继续发布。"
+            if [ -n "$msg" ]; then
+              echo "AI 失败原因: $msg"
+            fi
           fi
           echo "AI 检查判定：$verdict"
           if [ "$verdict" = "YES" ]; then

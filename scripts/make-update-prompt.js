@@ -124,7 +124,12 @@ Context:
   * Scan/purchase throttle coordination (Scan.lua Pump/PumpMaterials check Buy.pending)
   * Mouse-wheel buying on the buy button (UI.lua)
   * Auto-scan gating (Scan.lua only auto-starts on AH open when auto-scan is enabled)
+  * Material price history baseline and spike warning (Prices.lua SetLive/Material/Baseline, UI.lua material tooltip)
+  * Depth-aware material scan (Scan.lua StartMaterials/PumpMaterials/FinishMaterials/OnCommodityResults, Prices.lua DepthPrice)
+  * Materials tab, band price history and right-side chart/history window (Materials.lua, UI.lua tab layout, Prices.lua SetLive/BandPrices, Scan.lua FinishMaterials, AHFlipForever.toc, Locales.lua keys)
+  * Disenchant valuation strategy selector (UI.lua strategy row, Prices.lua PRICE_BASES/Material basisPrice, Core.lua dePriceBasis option, Locales.lua keys)
   * Disenchant quality filter fallback (Scan.lua)
+  * Default option migrations (Core.lua schema 3, safetyPct default 10)
 
 Task:
 Decide whether this upstream update contains a BREAKING change that means the patched release must NOT be published automatically and a developer must adapt the patch first.

@@ -1,5 +1,5 @@
 diff --git old/AHFlipForever.toc new/AHFlipForever.toc
-index 1f80613..4a6780d 100644
+index 1f80613..cedb78d 100644
 --- old/AHFlipForever.toc
 +++ new/AHFlipForever.toc
 @@ -1,7 +1,9 @@
@@ -12,6 +12,11 @@ index 1f80613..4a6780d 100644
  ## Author: BambyQT
  ## X-Copyright: © 2026 BambyQT
  ## Version: 1.0.31
+@@ -24,3 +26,4 @@ Scan.lua [AllowLoadGameType camelot]
+ Buy.lua [AllowLoadGameType camelot]
+ UI.lua [AllowLoadGameType camelot]
+ Options.lua [AllowLoadGameType camelot]
++Materials.lua [AllowLoadGameType camelot]
 diff --git old/Buy.lua new/Buy.lua
 index 3fdbf1d..8c84248 100644
 --- old/Buy.lua
@@ -83,10 +88,202 @@ index 3fdbf1d..8c84248 100644
      arm(purchase, remaining)
      ns.Fire("BUY_STATE")
  end)
+diff --git old/Compat.lua new/Compat.lua
+index ea259be..526ad56 100644
+--- old/Compat.lua
++++ new/Compat.lua
+@@ -94,39 +94,159 @@ function Compat.CanDisenchant()
+     return false
+ end
+ 
+-function Compat.PrintDiagnostics()
++local function stripColors(text)
++    return (tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
++end
++
++function Compat.DiagnosticLines(plain)
+     Compat.Check()
+     local c = Compat.caps
++    local lines = {}
++    local function add(text)
++        text = tostring(text)
++        lines[#lines + 1] = plain and stripColors(text) or text
++    end
+     local yes, no = "|cff40ff40" .. L.YES .. "|r", "|cffff4040" .. L.NO .. "|r"
++    if plain then yes, no = tostring(L.YES), tostring(L.NO) end
+     local function yn(v) return v and yes or no end
+-    local P = ns.Print
+-    P(L.DIAG_HEADER:format(ns.VERSION))
+-    P(L.DIAG_CLIENT:format(tostring(ns.clientVersion), tostring(ns.clientBuild), tostring(ns.clientInterface),
++    add(L.DIAG_HEADER:format(ns.VERSION))
++    add(L.DIAG_CLIENT:format(tostring(ns.clientVersion), tostring(ns.clientBuild), tostring(ns.clientInterface),
+         (Compat.REVIEWED_BUILDS[tostring(ns.clientBuild)] == true) and L.DIAG_BUILD_KNOWN
+             or L.DIAG_BUILD_UNTESTED:format(Compat.REFERENCE_BUILD)))
+-    P(L.DIAG_AUCTIONATOR:format(yn(c.auctionator), tostring(c.auctionatorVersion or "?"), Compat.REFERENCE_AUCTIONATOR))
+-    P(L.DIAG_CAPS:format(yn(c.api), yn(c.auctionatorPrice), yn(c.auctionatorAge), yn(c.auctionatorDBUpdate),
++    add(L.DIAG_AUCTIONATOR:format(yn(c.auctionator), tostring(c.auctionatorVersion or "?"), Compat.REFERENCE_AUCTIONATOR))
++    add(L.DIAG_CAPS:format(yn(c.api), yn(c.auctionatorPrice), yn(c.auctionatorAge), yn(c.auctionatorDBUpdate),
+         yn(c.deposit), yn(c.auctionInfo), yn(c.invoice)))
+     local ad = ns.Adapter
+     ad.Probe()
+-    P(L.DIAG_ADAPTER:format(yn(ad.privateQueue), yn(ad.privateScan), tostring(ad.scanMode or "?"), yn(ad.eventBus), tostring(ns.Scan.driver or "-")))
+-    if c.auctionator and not c.auctionatorForever then P("|cffff6060" .. L.DIAG_AUCTIONATOR_NOT_FOREVER .. "|r") end
++    add(L.DIAG_ADAPTER:format(yn(ad.privateQueue), yn(ad.privateScan), tostring(ad.scanMode or "?"), yn(ad.eventBus), tostring(ns.Scan.driver or "-")))
++    if c.auctionator and not c.auctionatorForever then add("|cffff6060" .. L.DIAG_AUCTIONATOR_NOT_FOREVER .. "|r") end
+     local can = Compat.CanDisenchant()
+-    P(L.DIAG_ENCHANTER:format(can == nil and L.UNKNOWN or yn(can)))
++    add(L.DIAG_ENCHANTER:format(can == nil and L.UNKNOWN or yn(can)))
+     local D = ns.DEData
+-    P(L.DIAG_DEDATA:format(D.ConfirmedCount(), D.EstimateCount(), ns.opt.estimateMode and L.ON or L.OFF))
++    add(L.DIAG_DEDATA:format(D.ConfirmedCount(), D.EstimateCount(), ns.opt.estimateMode and L.ON or L.OFF))
+     local ezCasts = ns.DEHistory and ns.DEHistory.EzObservationCount and ns.DEHistory.EzObservationCount() or 0
+-    if ezCasts > 0 then P(L.DIAG_EZDE:format(ezCasts)) end
++    if ezCasts > 0 then add(L.DIAG_EZDE:format(ezCasts)) end
+     local missing = D.MissingMaterials()
+-    if #missing > 0 then P(L.DIAG_MISSING_MATS:format(table.concat(missing, ", "))) end
+-    P(ns.Prices.FeeSummary())
+-    P(L.DIAG_MARKET:format(ns.Prices.MarketKey()))
++    if #missing > 0 then add(L.DIAG_MISSING_MATS:format(table.concat(missing, ", "))) end
++    add(ns.Prices.FeeSummary())
++    add(L.DIAG_MARKET:format(ns.Prices.MarketKey()))
+     if ns.Prices.IsNeutralAH and ns.Prices.IsNeutralAH() then
+-        P(ns.Prices.UsingFactionPricesInNeutral() and L.STATUS_MARKET_NEUTRAL_FACTION or L.STATUS_MARKET_NEUTRAL_LOCAL)
++        add(ns.Prices.UsingFactionPricesInNeutral() and L.STATUS_MARKET_NEUTRAL_FACTION or L.STATUS_MARKET_NEUTRAL_LOCAL)
+     end
+     local st = ns.Scan.stats
+-    P(L.DIAG_SCAN:format(tostring(ns.Scan.state), st.seen or 0, st.detailSent or 0, st.detailFailed or 0, st.duplicates or 0, st.pendingInfo or 0, st.pendingPrice or 0))
+-    for _, p in ipairs(Compat.problems) do P("|cffff4040" .. p .. "|r") end
+-    local lines = ns.DebugLines()
+-    for i = math.max(1, #lines - 9), #lines do P("|cff808080" .. lines[i] .. "|r") end
++    add(L.DIAG_SCAN:format(tostring(ns.Scan.state), st.seen or 0, st.detailSent or 0, st.detailFailed or 0, st.duplicates or 0, st.pendingInfo or 0, st.pendingPrice or 0))
++    local basis = (ns.opt and ns.opt.dePriceBasis) or "safe"
++    local quoteCount, hasData, materialScanActive = 0, "?", false
++    if ns.Scan then
++        if type(ns.Scan.materialQuotes) == "table" then
++            for _ in pairs(ns.Scan.materialQuotes) do quoteCount = quoteCount + 1 end
++        end
++        materialScanActive = ns.Scan.materialScan ~= nil
++    end
++    if ns.Prices and ns.Prices.HasDataForBasis then
++        hasData = ns.Prices.HasDataForBasis(basis) and "yes" or "no"
++    end
++    if L.DIAG_STRATEGY then
++        add(L.DIAG_STRATEGY:format(tostring(basis), quoteCount, hasData, yn(materialScanActive)))
++    end
++    if L.DIAG_MATERIALS then
++        local rawMin, rawMax, effMin, effMax, withBasis = nil, nil, nil, nil, 0
++        local function round(x) return math.floor((x or 0) + 0.5) end
++        if type(ns.Scan and ns.Scan.materialQuotes) == "table" then
++            for _, q in pairs(ns.Scan.materialQuotes) do
++                if type(q) == "table" then
++                    local raw = type(q.price) == "number" and q.price > 0 and q.price
++                        or (type(q.minPrice) == "number" and q.minPrice > 0 and q.minPrice) or nil
++                    if raw then
++                        rawMin = rawMin and math.min(rawMin, raw) or raw
++                        rawMax = rawMax and math.max(rawMax, raw) or raw
++                    end
++                    local val
++                    if basis == "min" then
++                        val = (type(q.minPrice) == "number" and q.minPrice > 0 and q.minPrice)
++                            or (type(q.bands) == "table" and type(q.bands.min) == "number" and q.bands.min > 0 and q.bands.min) or nil
++                    elseif basis ~= "safe" and type(q.bands) == "table" and type(q.bands[basis]) == "number"
++                        and q.bands[basis] > 0 then
++                        val = q.bands[basis]
++                    end
++                    if val then withBasis = withBasis + 1 end
++                    if val or raw then
++                        local eff = val or raw
++                        if raw and (not eff or raw > eff) then eff = raw end
++                        if eff then
++                            effMin = effMin and math.min(effMin, eff) or eff
++                            effMax = effMax and math.max(effMax, eff) or eff
++                        end
++                    end
++                end
++            end
++        end
++        local function span(a, b) return a and (round(a) .. ".." .. round(b)) or "-" end
++        add(L.DIAG_MATERIALS:format(quoteCount, tostring(basis), withBasis, span(rawMin, rawMax), span(effMin, effMax)))
++    end
++    if L.DIAG_OPTIONS and ns.opt then
++        local o = ns.opt
++        add(L.DIAG_OPTIONS:format(tostring(o.minProfitDE), tostring(o.minRoiDE), tostring(o.maxLossPct),
++            tostring(o.safetyPct), tostring(o.maxBuyDE), tostring(o.maxPriceAgeHours), tostring(o.failedListings)))
++    end
++    local entryCount, offerCount, deHits, vendorHits, detailQueueCount = 0, 0, 0, 0, 0
++    if ns.Scan then
++        for _ in pairs(ns.Scan.entries or {}) do entryCount = entryCount + 1 end
++        for _ in pairs(ns.Scan.offers or {}) do offerCount = offerCount + 1 end
++        for _ in pairs((ns.Scan.hits and ns.Scan.hits.de) or {}) do deHits = deHits + 1 end
++        for _ in pairs((ns.Scan.hits and ns.Scan.hits.vendor) or {}) do vendorHits = vendorHits + 1 end
++        detailQueueCount = #(ns.Scan.detailQ or {})
++    end
++    if L.DIAG_RESULTS then
++        add(L.DIAG_RESULTS:format(entryCount, offerCount, deHits, vendorHits, detailQueueCount,
++            tostring(ns.Scan and ns.Scan.inflight and ns.Scan.inflight.key or "-")))
++    end
++    local es = (ns.Scan and ns.Scan.evalStats) or {}
++    if L.DIAG_EVAL then
++        add(L.DIAG_EVAL:format(tostring(ns.Scan and ns.Scan.mode or "-"),
++            tostring(ns.Scan and ns.Scan.driver or "-"),
++            yn(ns.Scan and ns.Scan.browseDone),
++            es.eval or 0, es.rule or 0, es.noRule or 0, es.missing or 0, es.noPass or 0,
++            es.deScore or 0, es.vendorScore or 0, es.detailQueued or 0))
++    end
++    if L.DIAG_REASONS then
++        local parts = {}
++        if type(es.reasons) == "table" then
++            for k, v in pairs(es.reasons) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
++            table.sort(parts)
++        end
++        add(L.DIAG_REASONS:format(#parts > 0 and table.concat(parts, ", ") or "-"))
++    end
++    if L.DIAG_BEST then
++        local parts = {}
++        for _, b in ipairs((type(es.best) == "table" and es.best) or {}) do
++            local function num(x)
++                if type(x) ~= "number" then return "?" end
++                if x >= 100 or x <= -100 then return string.format("%.0f", x) end
++                return string.format("%.2f", x)
++            end
++            parts[#parts + 1] = string.format("%s cost=%s exp=%s floor=%s roi=%s%% loss=%s%%",
++                tostring(b.name), num(b.cost), num(b.expected), num(b.expectedFloor), num(b.roi),
++                num(type(b.lossProb) == "number" and b.lossProb * 100 or nil))
++        end
++        add(L.DIAG_BEST:format(#parts > 0 and table.concat(parts, "; ") or "-"))
++    end
++    for _, p in ipairs(Compat.problems) do add("|cffff4040" .. p .. "|r") end
++    local debugLines = ns.DebugLines()
++    for i = math.max(1, #debugLines - 9), #debugLines do add("|cff808080" .. debugLines[i] .. "|r") end
++    return lines
++end
++
++function Compat.PrintDiagnostics()
++    for _, line in ipairs(Compat.DiagnosticLines(false)) do ns.Print(line) end
++end
++
++function Compat.CopyDiagnostics()
++    local text = table.concat(Compat.DiagnosticLines(true), "\n")
++    if ns.Options and ns.Options.ShowDiagnosticText then
++        ns.Options:ShowDiagnosticText(text)
++        if L.DIAG_COPIED then ns.Print(L.DIAG_COPIED) end
++    else
++        Compat.PrintDiagnostics()
++    end
+ end
 diff --git old/Core.lua new/Core.lua
-index 9597f38..712bf55 100644
+index 9597f38..135c08d 100644
 --- old/Core.lua
 +++ new/Core.lua
+@@ -10,7 +10,7 @@ ns.CALLER_ID = "AHFlipForever"
+ 
+ -- Defaults ------------------------------------------------------------------------------
+ -- One table for the whole account (SavedVariables, not SavedVariablesPerCharacter).
+-local SCHEMA = 2
++local SCHEMA = 3
+ local DEFAULT_OPTIONS = {
+     fontSize = 16,            -- physical screen pixels, 10 to 100
+     scanMs = 8,               -- local work interval in milliseconds, 5 to 25
 @@ -18,7 +18,8 @@ local DEFAULT_OPTIONS = {
      repeatSeconds = 120,
      autoScanSound = false,    -- play a short native alert once per auto-scan run with hits
@@ -97,7 +294,37 @@ index 9597f38..712bf55 100644
      confirmIgnore = true,     -- ask before right-click ignores an item
      minProfitVendor = 1,      -- copper
      maxBuyVendor = 0,         -- copper, 0 = no limit
-@@ -141,9 +142,9 @@ function ns.Money(copper)
+@@ -27,7 +28,7 @@ local DEFAULT_OPTIONS = {
+     maxBuyDE = 0,             -- copper, 0 = no limit
+     maxLossPct = 100,         -- percent, 100 = no limit
+     minRoiDE = 0,             -- percent
+-    safetyPct = 0,            -- discount on material prices, percent
++    safetyPct = 10,           -- discount on material prices, percent
+     maxPriceAgeHours = 24,    -- accepted age of material prices
+     autoMaterialMinutes = 0,  -- auto-refresh enchanting materials every N minutes (0 = off)
+     neutralUseFactionPrices = true, -- in the neutral AH, evaluate disenchants using faction AH material prices
+@@ -36,6 +37,7 @@ local DEFAULT_OPTIONS = {
+     ahCutPct = 5,             -- auction house cut, an assumption until measured (see Prices.lua)
+     estimateMode = true,      -- show estimated results with a clear confidence label
+     qtyMode = "min",          -- min: lowest amount of a range, uniform: evenly spread (assumption)
++    dePriceBasis = "safe",    -- material price basis for Disenchant profit: safe, min, p5, p10, p15, p20
+     panelShown = true,
+ }
+ ns.DEFAULT_OPTIONS = DEFAULT_OPTIONS
+@@ -70,6 +72,12 @@ local function migrate(db)
+         db.options.estimateMode = DEFAULT_OPTIONS.estimateMode
+         db.schema = 2
+     end
++    if db.schema < 3 then
++        -- New default: discount material prices by 10% to leave a margin against
++        -- temporary price spikes. Applied once; later user changes are kept.
++        db.options.safetyPct = DEFAULT_OPTIONS.safetyPct
++        db.schema = 3
++    end
+     if db.schema == SCHEMA then db.options.altWheelBuy = nil end
+     for k, v in pairs(DEFAULT_OPTIONS) do
+         if type(db.options[k]) ~= type(v) then db.options[k] = v end
+@@ -141,9 +149,9 @@ function ns.Money(copper)
      copper = math.floor(math.abs(copper) + 0.5)
      local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
      local parts = {}
@@ -110,6 +337,40 @@ index 9597f38..712bf55 100644
      return (neg and "-" or "") .. table.concat(parts, " ")
  end
  
+@@ -273,10 +281,10 @@ end
+ -- Slash ---------------------------------------------------------------------------------
+ SLASH_AHFLIPFOREVER1 = "/ahflip"
+ SLASH_AHFLIPFOREVER2 = "/ahff"
+-SlashCmdList["AHFLIPFOREVER"] = function(msg)
++local function runSlash(msg)
+     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+     if msg == "diag" or msg == "diagnose" then
+-        ns.Compat.PrintDiagnostics()
++        ns.Compat.CopyDiagnostics()
+     elseif msg == "export" then
+         ns.Options:ShowDisenchantExport()
+     elseif msg == "unignore" then
+@@ -285,7 +293,7 @@ SlashCmdList["AHFLIPFOREVER"] = function(msg)
+     elseif msg == "scan" then
+         ns.Scan:Start(ns.UI and ns.UI.tab)
+     elseif msg == "buy" then
+-        if ns.UI and ns.UI.panel and ns.UI.panel:IsShown() and ns.UI.tab ~= "options"
++        if ns.UI and ns.UI.panel and ns.UI.panel:IsShown() and (ns.UI.tab == "de" or ns.UI.tab == "vendor")
+             and (ns.UI:SelectedHit() or ns.Buy:Confirmation(ns.UI.tab, ns.UI.selected[ns.UI.tab])) then
+             ns.UI:OnBuyClick()
+         else
+@@ -304,3 +312,11 @@ SlashCmdList["AHFLIPFOREVER"] = function(msg)
+         ns.Print(L.MSG_HELP)
+     end
+ end
++
++SlashCmdList["AHFLIPFOREVER"] = function(msg)
++    local ok, err = pcall(runSlash, msg)
++    if not ok then
++        ns.ReportError("slash command", err)
++        ns.Print("|cffff6060" .. tostring(err) .. "|r")
++    end
++end
 diff --git old/Guard.lua new/Guard.lua
 index fc8083a..b51272c 100644
 --- old/Guard.lua
@@ -135,7 +396,7 @@ index fc8083a..b51272c 100644
      end)
  end
 diff --git old/Locales.lua new/Locales.lua
-index 88b7a23..755235b 100644
+index 88b7a23..1603868 100644
 --- old/Locales.lua
 +++ new/Locales.lua
 @@ -1,4 +1,4 @@
@@ -144,14 +405,17 @@ index 88b7a23..755235b 100644
  local ADDON, ns = ...
  if ns.isForever == false then return end
  
-@@ -6,6 +6,7 @@ local enUS = {
+@@ -6,8 +6,9 @@ local enUS = {
      STATUS_PARTIAL = "Limited detail results for %d items (at most 2000 rows / 30 pages each).",
      YES = "yes", NO = "no", ON = "on", OFF = "off", UNKNOWN = "unknown",
      AGE_SECONDS = "%d s", AGE_MINUTES = "%d min", AGE_HOURS = "%d h", AGE_DAYS = "%d d",
 +    MONEY_GOLD = "g", MONEY_SILVER = "s", MONEY_COPPER = "c",
  
-     TAB_DE = "Disenchant", TAB_VENDOR = "Vendor", TAB_OPTIONS = "Options",
+-    TAB_DE = "Disenchant", TAB_VENDOR = "Vendor", TAB_OPTIONS = "Options",
++    TAB_DE = "Disenchant", TAB_VENDOR = "Vendor", TAB_MATERIALS = "Materials", TAB_OPTIONS = "Options",
      BTN_SCAN = "Start scan", BTN_ABORT = "Abort scan", BTN_PAUSE = "Pause", BTN_RESUME = "Resume",
+     BTN_BUY = "Buy", BTN_REFRESH = "Refresh offer", BTN_REFRESHING = "Refreshing offer…",
+     BTN_DIAG = "Print diagnostics",
 @@ -25,7 +26,7 @@ local enUS = {
      TIP_SCAN = "Scans for the active tab using Auctionator's prices. Verified profitable offers appear as the scan runs.",
      STATUS_SCOPE = "Scan target: %s",
@@ -170,7 +434,51 @@ index 88b7a23..755235b 100644
      OPT_REPEAT_SECONDS = "Auto-scan interval (30 to 300 seconds)",
      OPT_REPEAT_SECONDS_TIP = "Time to wait after a completed scan before starting the next one.",
      BTN_AUTO_START = "Start auto-scan", BTN_AUTO_STOP = "Stop auto-scan",
-@@ -144,12 +145,12 @@ local enUS = {
+@@ -85,6 +86,7 @@ local enUS = {
+     DETAIL_AGE = "data age %s",
+ 
+     TT_AVAILABLE = "%d identical auctions",
++    TT_MERGED_OFFERS = "%d profitable auctions merged (showing lowest price)",
+     TT_VENDOR_UNIT = "Vendor pays each", TT_VENDOR_NOTE = "Vendor price as reported by the client for this item. Selling to a vendor has no auction fees.",
+     TT_ITEMLEVEL = "Item level", TT_OUTCOMES = "Possible outcomes",
+     TT_PER_ITEM = "Per disenchant", TT_PURCHASE = "Whole purchase (%d items)",
+@@ -95,6 +97,8 @@ local enUS = {
+     TT_DEPOSIT_TOTAL = "Listing deposit (up to, total)", TT_DEPOSIT_UNKNOWN = "Unknown",
+     TT_UNAVAILABLE = "Unavailable",
+     TT_ASSUMPTIONS = "Assumptions: auction cut %s%%, safety discount %s%%, failed listings %d, amounts: %s. A refunded deposit is no cost.",
++    TT_MATERIAL_SPIKE = "Current %s price is %.0f%% above the 7-day baseline (possible buyout spike); valued at the baseline.",
++    TT_MATERIAL_BASELINE = "Valued at the 7-day baseline; current %s price is %.0f%% higher.",
+     TT_CONF_CONFIRMED = "Disenchant data: confirmed for Forever.",
+     TT_CONF_ESTIMATE = "Disenchant data: ESTIMATE from the Classic Era table, not confirmed for Forever.",
+     TT_CONF_FOREVER_ESTIMATE = "Disenchant data: ESTIMATE. Forever observations inform the model. Drop rates use the Classic table.",
+@@ -122,12 +126,25 @@ local enUS = {
+     IGNORE_CONFIRM_TITLE = "Ignore item",
+     IGNORE_CONFIRM_TEXT = "Really ignore %s in %s?",
+     BTN_YES = "Yes", BTN_NO = "No",
+-    SRC_SCAN = "scan", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "Faction AH",
++    SRC_SCAN = "scan", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "Faction AH", SRC_HISTORY = "7-day baseline",
+     STATUS_MARKET_NEUTRAL_FACTION = "Market: Neutral AH (using Faction AH material prices)",
+     STATUS_MARKET_NEUTRAL_LOCAL = "Market: Neutral AH (using local Neutral AH material prices, 15% AH cut)",
+     STATUS_NEUTRAL_CUT_SHORT = "Neutral AH · 15% cut",
+     TT_NEUTRAL_CUT = "Neutral Auction House: %s%% auction cut applied to material sales.",
+     QTY_MIN = "lowest amount", QTY_UNIFORM = "evenly spread (assumption)",
++    DE_STRATEGY_LABEL = "Valuation strategy",
++    DE_BASIS_SAFE = "Safe",
++    TIP_DE_STRATEGY = "Material price basis used to judge disenchant offers. Safe: current scan/Auctionator price, clamped to the 7-day median when it looks spiked. Lowest: current lowest listing. +5% to +20%: weighted average of listing levels inside that band from the latest material scan. Explicit Lowest/band bases skip the spike clamp; a band never values below the current scan price, and missing band data uses the current scan price.",
++    TT_PRICE_BASIS = "Price basis: %s",
++    TT_PRICE_BASIS_FALLBACK = "Price basis: %s (no band data; using current scan price)",
++    TT_PRICE_BASIS_RAISED = "Price basis: %s (thin band below current scan price; using current scan price)",
++
++    MAT_HINT = "Lowest price and +5%/+10%/+15%/+20% weighted band prices; click a material to open its chart and 7-day history in the right window.",
++    MAT_EMPTY = "No material history yet. Run Scan Enchanting Mats in the auction house.",
++    MAT_TIME = "Time", MAT_LOWEST = "Lowest", MAT_P5 = "+5%", MAT_P10 = "+10%", MAT_P15 = "+15%", MAT_P20 = "+20%",
++    MAT_SAMPLES = "%d scans",
++    MAT_CLICK_HINT = "Click to open or close the details window on the right.",
++    MAT_CHART_EMPTY = "Not enough data for a price chart yet.",
+ 
+     BUY_SELECT = "Open AH Flip Forever and select an offer first.",
+ 
+@@ -144,12 +161,12 @@ local enUS = {
      DE_EXPORT_PREV = "Previous",
      DE_EXPORT_NEXT = "Next",
  
@@ -185,7 +493,7 @@ index 88b7a23..755235b 100644
      OPT_CONFIRM_IGNORE = "Confirm right-click ignore",
      OPT_CONFIRM_IGNORE_TIP = "Shows a confirmation prompt before right-clicking a result row ignores that item. Turn this off to ignore items directly on right-click.",
      OPT_SCANMS = "Scan speed (5 to 25 ms)",
-@@ -160,6 +161,8 @@ local enUS = {
+@@ -160,6 +177,8 @@ local enUS = {
      OPT_AUTOMAT_MIN_TIP = "When opening the auction house on the Disenchant tab (or before an auto-scan round), automatically runs a quick material price check if the saved prices are older than this interval. 0 disables periodic auto-refresh.",
      OPT_NEUTRAL_FACTION_PRICES = "Use faction AH material prices in the neutral AH",
      OPT_NEUTRAL_FACTION_PRICES_TIP = "Keeps faction and neutral AH material prices separate and evaluates disenchant offers in the neutral AH (Booty Bay, Gadgetzan, Everlook) using your saved faction AH material prices. Turn off to use neutral AH prices instead.",
@@ -194,15 +502,35 @@ index 88b7a23..755235b 100644
      OPT_MINPROFIT = "Minimum net profit (copper)", OPT_MINPROFIT_TIP = "Hits below this profit are hidden. 1 shows every real profit, a profit of zero never counts as a hit.",
      OPT_MAXBUY = "Maximum buy price (copper, 0 = off)", OPT_MAXBUY_TIP = "Hides offers that cost more than this amount. For commodities, purchases are capped to this budget. 0 switches the limit off.",
      OPT_AFFORDABLE = "Only affordable offers (<= your gold)", OPT_AFFORDABLE_TIP = "Hides offers whose total purchase price exceeds the gold on this character. Commodities are capped to your available gold.",
-@@ -204,6 +207,7 @@ local deDE = {
+@@ -195,6 +214,16 @@ local enUS = {
+     DIAG_MISSING_MATS = "Material item IDs unknown to this client: %s",
+     DIAG_MARKET = "Price market: %s",
+     DIAG_SCAN = "Scan %s: checked %d, detail sent %d, failed %d, duplicates ignored %d, waiting for item data %d, for prices %d",
++    DIAG_STRATEGY = "Valuation strategy %s: material quotes %d, basis data %s, material scan active %s",
++    DIAG_MATERIALS = "Material prices: %d quotes, %s data %d; raw scan price %s, effective basis price %s",
++    DIAG_OPTIONS = "DE filters: min profit %s, min ROI %s%%, max loss %s%%, safety %s%%, max buy %s, max price age %s h, failed listings %s",
++    DIAG_BEST = "Best DE results (even filtered out): %s",
++    DIAG_RESULTS = "Entries %d, offers %d, DE hits %d, vendor hits %d, detail queue %d, in flight %s",
++    DIAG_EVAL = "Evaluation: scan mode %s, driver %s, browse done %s; checked %d, rule ok %d, no rule %d, missing price/deposit %d, filtered out %d; DE candidates %d, vendor candidates %d, detail queued %d",
++    DIAG_REASONS = "Evaluation reasons: %s",
++    DIAG_COPY_HINT = "Diagnostics below. Click Select all, then press Ctrl+C to copy.",
++    DIAG_SELECT = "Select all",
++    DIAG_COPIED = "Diagnostics window opened: click Select all, then Ctrl+C to copy.",
+     DIAG_MISSING_API = "Required function missing: %s",
+     DIAG_NO_AUCTIONATOR = "Auctionator is not loaded. Scanning and buying are switched off. Install and enable Auctionator.",
+     DIAG_AUCTIONATOR_INCOMPATIBLE = "This Auctionator version has no price API (Auctionator.API.v1). Scanning and buying are switched off.",
+@@ -204,8 +233,9 @@ local deDE = {
      STATUS_PARTIAL = "Begrenzte Detailergebnisse bei %d Items (höchstens 2000 Zeilen / 30 Seiten je Item).",
      YES = "ja", NO = "nein", ON = "an", OFF = "aus", UNKNOWN = "unbekannt",
      AGE_SECONDS = "%d s", AGE_MINUTES = "%d Min", AGE_HOURS = "%d Std", AGE_DAYS = "%d T",
 +    MONEY_GOLD = "g", MONEY_SILVER = "s", MONEY_COPPER = "c",
  
-     TAB_DE = "Entzaubern", TAB_VENDOR = "Händler", TAB_OPTIONS = "Optionen",
+-    TAB_DE = "Entzaubern", TAB_VENDOR = "Händler", TAB_OPTIONS = "Optionen",
++    TAB_DE = "Entzaubern", TAB_VENDOR = "Händler", TAB_MATERIALS = "Materialien", TAB_OPTIONS = "Optionen",
      BTN_SCAN = "Scan starten", BTN_ABORT = "Scan abbrechen", BTN_PAUSE = "Pause", BTN_RESUME = "Fortsetzen",
-@@ -223,7 +227,7 @@ local deDE = {
+     BTN_BUY = "Kaufen", BTN_REFRESH = "Angebot aktualisieren", BTN_REFRESHING = "Aktualisiere Angebot…",
+     BTN_DIAG = "Diagnose ausgeben",
+@@ -223,7 +253,7 @@ local deDE = {
      TIP_SCAN = "Scannt für den aktiven Reiter mit den Preisen von Auctionator. Geprüfte profitable Angebote erscheinen während des Scans.",
      STATUS_SCOPE = "Scanziel: %s",
      TIP_PAUSE = "Pausiert den eigenen Browse-Scan des Addons. Ein von Auctionator selbst ausgeführter Scan lässt sich von hier nicht pausieren.",
@@ -211,7 +539,7 @@ index 88b7a23..755235b 100644
      TIP_ROI = "Rendite auf den Einkauf. Nettogewinn geteilt durch Kaufpreis, mal 100. Bei 2 Gold Kaufpreis und 1 Gold Gewinn beträgt der ROI 50 %. Klicken zum Sortieren.",
      BTN_BUYING = "Warte auf AH...",
      BTN_QUOTE_WAIT = "Warte auf Preis…",
-@@ -251,7 +255,7 @@ local deDE = {
+@@ -251,7 +281,7 @@ local deDE = {
      STATE_COMPLETE = "Scan fertig: %d geprüft, Treffer %d Entzaubern / %d Händler. Datenstand %s.",
      STATE_REPEAT = "Scan fertig. Nächster Scan in %d:%02d.",
      OPT_REPEAT_SCAN = "Automatischen Scan aktivieren",
@@ -220,7 +548,51 @@ index 88b7a23..755235b 100644
      OPT_REPEAT_SECONDS = "Auto-Scan-Intervall (30 bis 300 Sekunden)",
      OPT_REPEAT_SECONDS_TIP = "Wartezeit nach einem abgeschlossenen Scan bis zum nächsten Start.",
      BTN_AUTO_START = "Auto-Scan starten", BTN_AUTO_STOP = "Auto-Scan stoppen",
-@@ -342,12 +346,12 @@ local deDE = {
+@@ -283,6 +313,7 @@ local deDE = {
+     DETAIL_AGE = "Datenalter %s",
+ 
+     TT_AVAILABLE = "%d gleiche Auktionen",
++    TT_MERGED_OFFERS = "%d profitable Auktionen zusammengefasst (niedrigster Preis angezeigt)",
+     TT_VENDOR_UNIT = "Händler zahlt je Stück", TT_VENDOR_NOTE = "Händlerpreis laut Client für genau diesen Gegenstand. Der Verkauf an einen Händler kostet keine Auktionsgebühren.",
+     TT_ITEMLEVEL = "Gegenstandsstufe", TT_OUTCOMES = "Mögliche Ergebnisse",
+     TT_PER_ITEM = "Pro Entzauberung", TT_PURCHASE = "Gesamter Einkauf (%d Stück)",
+@@ -293,6 +324,8 @@ local deDE = {
+     TT_DEPOSIT_TOTAL = "Kaution gesamt (bis zu)", TT_DEPOSIT_UNKNOWN = "Unbekannt",
+     TT_UNAVAILABLE = "Nicht verfügbar",
+     TT_ASSUMPTIONS = "Annahmen: Auktionsgebühr %s%%, Sicherheitsabschlag %s%%, erfolglose Einstellungen %d, Mengen: %s. Eine erstattete Kaution ist kein Verlust.",
++    TT_MATERIAL_SPIKE = "Aktueller Preis (%s) liegt %.0f%% über der 7-Tage-Basis (möglicher Aufkauf); Bewertung mit der Basis.",
++    TT_MATERIAL_BASELINE = "Bewertung mit der 7-Tage-Basis; aktueller Preis (%s) liegt %.0f%% darüber.",
+     TT_CONF_CONFIRMED = "Entzauberdaten: für Forever bestätigt.",
+     TT_CONF_ESTIMATE = "Entzauberdaten: SCHÄTZUNG aus der Classic-Era-Tabelle, für Forever nicht bestätigt.",
+     TT_CONF_FOREVER_ESTIMATE = "Entzauberdaten: SCHÄTZUNG mit Forever-Beobachtungen. Die Dropchancen stammen aus der Classic-Tabelle.",
+@@ -320,12 +353,25 @@ local deDE = {
+     IGNORE_CONFIRM_TITLE = "Gegenstand ignorieren",
+     IGNORE_CONFIRM_TEXT = "%s wirklich im Reiter %s ignorieren?",
+     BTN_YES = "Ja", BTN_NO = "Nein",
+-    SRC_SCAN = "Scan", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "Fraktions-AH",
++    SRC_SCAN = "Scan", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "Fraktions-AH", SRC_HISTORY = "7-Tage-Basis",
+     STATUS_MARKET_NEUTRAL_FACTION = "Markt: Neutrales AH (Materialpreise: Fraktions-AH)",
+     STATUS_MARKET_NEUTRAL_LOCAL = "Markt: Neutrales AH (lokale Materialpreise, 15 % AH-Gebühr)",
+     STATUS_NEUTRAL_CUT_SHORT = "Neutrales AH · 15 % Gebühr",
+     TT_NEUTRAL_CUT = "Neutrales Auktionshaus: %s %% Auktionsgebühr auf Materialverkäufe eingerechnet.",
+     QTY_MIN = "kleinste Menge", QTY_UNIFORM = "gleichverteilt (Annahme)",
++    DE_STRATEGY_LABEL = "Bewertungsstrategie",
++    DE_BASIS_SAFE = "Sicher",
++    TIP_DE_STRATEGY = "Materialpreisbasis für die Bewertung von Entzauberangeboten. Sicher: aktueller Scan-/Auctionator-Preis, bei Verdacht auf Aufkauf auf den 7-Tage-Median begrenzt. Niedrigster: aktuell niedrigstes Angebot. +5 % bis +20 %: gewichteter Durchschnitt der Angebotsstufen in diesem Band aus dem letzten Materialscan. Niedrigster/Bänder umgehen die Aufkauf-Begrenzung; ein Band liegt nie unter dem aktuellen Scanpreis, fehlende Banddaten nutzen den aktuellen Scanpreis.",
++    TT_PRICE_BASIS = "Preisbasis: %s",
++    TT_PRICE_BASIS_FALLBACK = "Preisbasis: %s (keine Banddaten; aktueller Scanpreis verwendet)",
++    TT_PRICE_BASIS_RAISED = "Preisbasis: %s (dünnes Band unter aktuellem Scanpreis; aktueller Scanpreis verwendet)",
++
++    MAT_HINT = "Niedrigster Preis und gewichtete +5 %/+10 %/+15 %/+20 %-Bandpreise; Material anklicken für Chart und 7-Tage-Verlauf im rechten Fenster.",
++    MAT_EMPTY = "Noch kein Materialverlauf. Starte im Auktionshaus „Verzauberungsmaterialien scannen“.",
++    MAT_TIME = "Zeit", MAT_LOWEST = "Niedrigster", MAT_P5 = "+5 %", MAT_P10 = "+10 %", MAT_P15 = "+15 %", MAT_P20 = "+20 %",
++    MAT_SAMPLES = "%d Scans",
++    MAT_CLICK_HINT = "Klicken, um das Detailfenster rechts zu öffnen oder zu schließen.",
++    MAT_CHART_EMPTY = "Noch nicht genug Daten für ein Preischart.",
+ 
+     BUY_SELECT = "Öffne AH Flip Forever und markiere zuerst ein Angebot.",
+ 
+@@ -342,12 +388,12 @@ local deDE = {
      DE_EXPORT_PREV = "Zurück",
      DE_EXPORT_NEXT = "Weiter",
  
@@ -235,7 +607,7 @@ index 88b7a23..755235b 100644
      OPT_CONFIRM_IGNORE = "Rechtsklick-Ignorieren bestätigen",
      OPT_CONFIRM_IGNORE_TIP = "Zeigt vor dem Ignorieren per Rechtsklick eine Bestätigungsabfrage. Ausschalten, um Gegenstände direkt per Rechtsklick zu ignorieren.",
      OPT_SCANMS = "Scangeschwindigkeit (5 bis 25 ms)",
-@@ -358,6 +362,8 @@ local deDE = {
+@@ -358,6 +404,8 @@ local deDE = {
      OPT_AUTOMAT_MIN_TIP = "Startet beim Öffnen des Auktionshauses im Reiter Entzaubern (oder vor einer Auto-Scan-Runde) automatisch eine kurze Materialpreis-Abfrage, sobald die gespeicherten Preise älter als dieses Intervall sind. 0 schaltet die periodische Aktualisierung aus.",
      OPT_NEUTRAL_FACTION_PRICES = "Im neutralen AH Fraktions-Materialpreise verwenden",
      OPT_NEUTRAL_FACTION_PRICES_TIP = "Speichert Fraktions- und Neutral-AH-Materialpreise getrennt und bewertet Entzauber-Angebote im neutralen AH (Beutebucht, Gadgetzan, Ewige Warte) anhand deiner gespeicherten Fraktions-Materialpreise. Ausschalten, um stattdessen Neutral-AH-Preise zu verwenden.",
@@ -244,7 +616,22 @@ index 88b7a23..755235b 100644
      OPT_MINPROFIT = "Mindestgewinn netto (Kupfer)", OPT_MINPROFIT_TIP = "Treffer unter diesem Gewinn werden ausgeblendet. 1 zeigt jeden echten Gewinn, ein Gewinn von null zählt nie als Treffer.",
      OPT_MAXBUY = "Maximaler Kaufpreis (Kupfer, 0 = aus)", OPT_MAXBUY_TIP = "Blendet Angebote aus, die mehr als diesen Betrag kosten. Bei Handelswaren wird die Kaufmenge auf dieses Budget begrenzt. 0 schaltet die Grenze aus.",
      OPT_AFFORDABLE = "Nur bezahlbare Angebote (<= eigenes Gold)", OPT_AFFORDABLE_TIP = "Blendet Angebote aus, deren Kaufpreis das Gold dieses Charakters übersteigt. Handelswaren werden auf das vorhandene Gold begrenzt.",
-@@ -398,7 +404,208 @@ local deDE = {
+@@ -393,12 +441,249 @@ local deDE = {
+     DIAG_MISSING_MATS = "Material-IDs, die dieser Client nicht kennt: %s",
+     DIAG_MARKET = "Preismarkt: %s",
+     DIAG_SCAN = "Scan %s: geprüft %d, Detail gesendet %d, fehlgeschlagen %d, Duplikate ignoriert %d, warten auf Itemdaten %d, auf Preise %d",
++    DIAG_STRATEGY = "Bewertungsstrategie %s: Materialangebote %d, Basisdaten %s, Materialscan aktiv %s",
++    DIAG_MATERIALS = "Materialpreise: %d Angebote, Basis %s Daten %d; Scanrohpreis %s, effektiver Basisspreis %s",
++    DIAG_OPTIONS = "DE-Filter: Mindestgewinn %s, Mindest-ROI %s%%, max. Verlust %s%%, Sicherheit %s%%, max. Kauf %s, max. Preisalter %s h, fehlgeschlagene Angebote %s",
++    DIAG_BEST = "Beste DE-Ergebnisse (auch herausgefiltert): %s",
++    DIAG_RESULTS = "Einträge %d, Angebote %d, DE-Treffer %d, Händler-Treffer %d, Detailwarteschlange %d, in Bearbeitung %s",
++    DIAG_EVAL = "Auswertung: Scanmodus %s, Treiber %s, Browsen fertig %s; geprüft %d, Regel ok %d, keine Regel %d, Preis/Anzahlung fehlt %d, herausgefiltert %d; DE-Kandidaten %d, Händler-Kandidaten %d, Details eingereiht %d",
++    DIAG_REASONS = "Auswertungsgründe: %s",
++    DIAG_COPY_HINT = "Diagnose unten. Klicke auf Alles markieren und dann Strg+C zum Kopieren.",
++    DIAG_SELECT = "Alles markieren",
++    DIAG_COPIED = "Diagnosefenster geöffnet: Alles markieren, dann Strg+C zum Kopieren.",
+     DIAG_MISSING_API = "Benötigte Funktion fehlt: %s",
+     DIAG_NO_AUCTIONATOR = "Auctionator ist nicht geladen. Scan und Kauf sind deaktiviert. Installiere und aktiviere Auctionator.",
      DIAG_AUCTIONATOR_INCOMPATIBLE = "Diese Auctionator-Version hat keine Preis-API (Auctionator.API.v1). Scan und Kauf sind deaktiviert.",
  }
  
@@ -255,7 +642,7 @@ index 88b7a23..755235b 100644
 +    AGE_SECONDS = "%d 秒", AGE_MINUTES = "%d 分钟", AGE_HOURS = "%d 小时", AGE_DAYS = "%d 天",
 +    MONEY_GOLD = "金", MONEY_SILVER = "银", MONEY_COPPER = "铜",
 +
-+    TAB_DE = "分解", TAB_VENDOR = "商人", TAB_OPTIONS = "选项",
++    TAB_DE = "分解", TAB_VENDOR = "商人", TAB_MATERIALS = "材料", TAB_OPTIONS = "选项",
 +    BTN_SCAN = "开始扫描", BTN_ABORT = "中止扫描", BTN_PAUSE = "暂停", BTN_RESUME = "继续",
 +    BTN_BUY = "购买", BTN_REFRESH = "刷新报价", BTN_REFRESHING = "正在刷新报价…",
 +    BTN_DIAG = "输出诊断信息",
@@ -336,6 +723,7 @@ index 88b7a23..755235b 100644
 +    DETAIL_AGE = "数据时效 %s",
 +
 +    TT_AVAILABLE = "%d 个相同拍卖",
++    TT_MERGED_OFFERS = "已合并 %d 个可购买拍卖，显示最低价",
 +    TT_VENDOR_UNIT = "商人单价", TT_VENDOR_NOTE = "客户端报告的该物品商人价格。卖给商人没有拍卖行手续费。",
 +    TT_ITEMLEVEL = "物品等级", TT_OUTCOMES = "可能结果",
 +    TT_PER_ITEM = "每次分解", TT_PURCHASE = "整笔购买（%d 件）",
@@ -346,6 +734,8 @@ index 88b7a23..755235b 100644
 +    TT_DEPOSIT_TOTAL = "上架费（上限，总价）", TT_DEPOSIT_UNKNOWN = "未知",
 +    TT_UNAVAILABLE = "不可用",
 +    TT_ASSUMPTIONS = "假设：拍卖行手续费 %s%%，安全折扣 %s%%，流拍次数 %d，数量：%s。退还的上架费不计成本。",
++    TT_MATERIAL_SPIKE = "当前%s报价比 7 天历史基线高 %.0f%%，疑似被扫货抬高，已按历史基线估值。",
++    TT_MATERIAL_BASELINE = "已按 7 天历史基线估值；当前%s报价高 %.0f%%。",
 +    TT_NEUTRAL_CUT = "中立拍卖行：材料出售已按 %s%% 手续费计算。",
 +    TT_CONF_CONFIRMED = "分解数据：已在 Forever 上确认。",
 +    TT_CONF_ESTIMATE = "分解数据：估算值，来自经典旧世数据表，未在 Forever 上确认。",
@@ -374,8 +764,21 @@ index 88b7a23..755235b 100644
 +    IGNORE_CONFIRM_TITLE = "忽略物品",
 +    IGNORE_CONFIRM_TEXT = "确定忽略 %s 吗？（页签：%s）",
 +    BTN_YES = "是", BTN_NO = "否",
-+    SRC_SCAN = "扫描", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "阵营拍卖行",
++    SRC_SCAN = "扫描", SRC_AUCTIONATOR = "Auctionator", SRC_FACTION = "阵营拍卖行", SRC_HISTORY = "7天基线",
 +    QTY_MIN = "最低数量", QTY_UNIFORM = "均匀分布（假设）",
++    DE_STRATEGY_LABEL = "估值策略",
++    DE_BASIS_SAFE = "保守",
++    TIP_DE_STRATEGY = "判断分解商品收益时使用的材料价格依据。保守：使用当前扫描/Auctionator 价格，若明显高于 7 天中位数则按中位数计算。最低价：直接使用当前最低挂单价。+5% 到 +20%：使用最近一次材料扫描中对应区间挂牌的加权均价。最低价和各区间不再做异常高价限制；区间价不会低于当前扫描价，缺少区间数据时直接使用当前扫描价。",
++    TT_PRICE_BASIS = "价格依据：%s",
++    TT_PRICE_BASIS_FALLBACK = "价格依据：%s（无区间数据，使用当前扫描价）",
++    TT_PRICE_BASIS_RAISED = "价格依据：%s（区间挂牌过少，低于当前扫描价，已使用当前扫描价）",
++
++    MAT_HINT = "最低价及 +5%/+10%/+15%/+20% 区间加权均价；点击材料在右侧窗口查看走势图和 7 天历史。",
++    MAT_EMPTY = "还没有材料历史记录。请在拍卖行点击“扫描附魔材料”。",
++    MAT_TIME = "时间", MAT_LOWEST = "最低价", MAT_P5 = "+5%", MAT_P10 = "+10%", MAT_P15 = "+15%", MAT_P20 = "+20%",
++    MAT_SAMPLES = "%d 次",
++    MAT_CLICK_HINT = "点击在右侧打开或关闭详情窗口。",
++    MAT_CHART_EMPTY = "数据不足，暂时无法绘制价格走势图。",
 +
 +    BUY_SELECT = "请先打开 AH Flip Forever 并选择一个报价。",
 +
@@ -445,6 +848,16 @@ index 88b7a23..755235b 100644
 +    DIAG_MISSING_MATS = "当前客户端不认识的物品 ID：%s",
 +    DIAG_MARKET = "价格市场：%s",
 +    DIAG_SCAN = "扫描 %s：已检查 %d，已发送详情 %d，失败 %d，忽略重复 %d，等待物品数据 %d，等待价格 %d",
++    DIAG_STRATEGY = "估值策略 %s：材料行情 %d 条，所选依据数据：%s，材料扫描进行中：%s",
++    DIAG_MATERIALS = "材料价格：行情 %d 条，%s 数据 %d 条；扫描原始价 %s，所选依据生效价 %s",
++    DIAG_OPTIONS = "分解筛选：最低利润 %s，最低收益率 %s%%，最大亏损概率 %s%%，材料折价 %s%%，最高买入 %s，价格有效期 %s 小时，失败上架次数 %s",
++    DIAG_BEST = "最佳分解结果（即使被筛掉）：%s",
++    DIAG_RESULTS = "候选 %d，已有详情报价 %d，分解命中 %d，商店命中 %d，详情队列 %d，正在请求 %s",
++    DIAG_EVAL = "评估：扫描模式 %s，驱动 %s，浏览完成 %s；计算 %d，规则命中 %d，无规则 %d，缺价格/押金 %d，未达筛选 %d；分解入选 %d，商店入选 %d，尝试请求详情 %d",
++    DIAG_REASONS = "评估原因：%s",
++    DIAG_COPY_HINT = "下方为诊断信息。点击“全选”，然后按 Ctrl+C 复制。",
++    DIAG_SELECT = "全选",
++    DIAG_COPIED = "诊断窗口已打开：点击“全选”，然后按 Ctrl+C 复制。",
 +    DIAG_MISSING_API = "缺少必需函数：%s",
 +    DIAG_NO_AUCTIONATOR = "Auctionator 未加载。扫描和购买已停用。请安装并启用 Auctionator。",
 +    DIAG_AUCTIONATOR_INCOMPATIBLE = "此 Auctionator 版本没有价格 API（Auctionator.API.v1）。扫描和购买已停用。",
@@ -454,7 +867,7 @@ index 88b7a23..755235b 100644
  
  local current = enUS
  ns.L = setmetatable({}, {
-@@ -416,6 +623,6 @@ function ns.ApplyLanguage()
+@@ -416,6 +701,6 @@ function ns.ApplyLanguage()
      local code = choice
      if choice == "auto" then code = (GetLocale and GetLocale()) or "enUS" end
      current = ns.Locales[code] or enUS
@@ -462,8 +875,963 @@ index 88b7a23..755235b 100644
 +    ns.language = ns.Locales[code] and code or "enUS"
      if ns.Fire then ns.Fire("LANGUAGE") end
  end
+diff --git new/Materials.lua new/Materials.lua
+new file mode 100644
+index 0000000..d869f3d
+--- /dev/null
++++ new/Materials.lua
+@@ -0,0 +1,949 @@
++-- AH Flip Forever: Materials tab. Shows each enchanting material's latest lowest
++-- listing and the quantity-weighted average price inside the +5/10/15/20 % bands,
++-- plus the stored scan history (7 days, up to 64 samples per market).
++local ADDON, ns = ...
++if not ns.isForever then return end
++
++local L = ns.L
++local Materials = { rows = {}, histRows = {}, selected = nil, histOffset = 0 }
++ns.Materials = Materials
++
++local BANDS = {
++    { key = "min", label = "MAT_LOWEST", color = { 1, 0.82, 0.35 } },
++    { key = "p5",  label = "MAT_P5",     color = { 0.45, 0.75, 1 } },
++    { key = "p10", label = "MAT_P10",    color = { 0.35, 0.85, 0.65 } },
++    { key = "p15", label = "MAT_P15",    color = { 0.85, 0.78, 0.4 } },
++    { key = "p20", label = "MAT_P20",    color = { 1, 0.55, 0.3 } },
++}
++local HISTORY_COLUMNS = { "MAT_TIME", "MAT_LOWEST", "MAT_P5", "MAT_P10", "MAT_P15", "MAT_P20" }
++
++local GOLD_COLOR, SILVER_COLOR, COPPER_COLOR = "|cffffd700", "|cffc7c7cf", "|cffeda55f"
++local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
++
++local function formatTime(t)
++    if type(t) ~= "number" then return "-" end
++    local ok, text = pcall(date, "%m-%d %H:%M", t)
++    return ok and text or tostring(t)
++end
++
++local function sampleTime(sample)
++    if type(sample.u) == "number" then return sample.u end
++    return sample.t
++end
++
++-- Colored digits with comma separators; no gold/silver/copper words.
++local function priceText(v)
++    if type(v) ~= "number" or v <= 0 then return "-" end
++    local n = math.floor(v + 0.5)
++    local g = math.floor(n / 10000)
++    local s = math.floor(n / 100) % 100
++    local c = n % 100
++    if g > 0 then
++        return GOLD_COLOR .. tostring(g) .. "|r," .. SILVER_COLOR .. string.format("%02d", s)
++            .. "|r," .. COPPER_COLOR .. string.format("%02d", c) .. "|r"
++    end
++    if s > 0 then
++        return SILVER_COLOR .. tostring(s) .. "|r," .. COPPER_COLOR .. string.format("%02d", c) .. "|r"
++    end
++    return COPPER_COLOR .. tostring(c) .. "|r"
++end
++
++local function itemLabels(id)
++    local info = ns.Prices and ns.Prices.ItemInfo and ns.Prices.ItemInfo(id)
++    if info then return info.name or ("item:" .. id), info.icon end
++    return "item:" .. id, nil
++end
++
++local function sampleMin(sample)
++    if type(sample.min) == "number" and sample.min > 0 then return sample.min end
++    if type(sample.p) == "number" and sample.p > 0 then return sample.p end
++    return nil
++end
++
++local function sampleValue(sample, key)
++    if key == "min" then return sampleMin(sample) end
++    local v = sample[key]
++    if type(v) == "number" and v > 0 then return v end
++    return nil
++end
++
++local function validSamples(samples)
++    local out = {}
++    for _, sample in ipairs(samples) do
++        if type(sample) == "table" and type(sample.t) == "number"
++            and (sampleMin(sample) or type(sample.p) == "number") then
++            out[#out + 1] = sample
++        end
++    end
++    table.sort(out, function(a, b)
++        local ta, tb = sampleTime(a), sampleTime(b)
++        if ta ~= tb then return ta < tb end
++        return a.t < b.t
++    end)
++    return out
++end
++
++local function collectData()
++    local key = ns.Prices.MarketKey and ns.Prices.MarketKey() or ""
++    local markets = ns.db and ns.db.markets
++    local market = type(markets) == "table" and markets[key] or nil
++    local hist = market and type(market.hist) == "table" and market.hist or nil
++    local list = {}
++    if hist then
++        for id, samples in pairs(hist) do
++            if type(id) == "number" and type(samples) == "table" and #samples > 0 then
++                local valid = validSamples(samples)
++                if #valid > 0 then
++                    local name, icon = itemLabels(id)
++                    list[#list + 1] = {
++                        id = id, name = name, icon = icon,
++                        samples = valid, latest = valid[#valid],
++                    }
++                end
++            end
++        end
++    end
++    table.sort(list, function(a, b)
++        if a.name ~= b.name then return a.name < b.name end
++        return a.id < b.id
++    end)
++    return list, key
++end
++
++local function buildChartData(entry)
++    local out = { series = {}, hasData = false }
++    local samples = entry and entry.samples or {}
++    local tMin, tMax
++    for _, sample in ipairs(samples) do
++        local t = sampleTime(sample)
++        if type(t) == "number" then
++            if not tMin or t < tMin then tMin = t end
++            if not tMax or t > tMax then tMax = t end
++        end
++    end
++    out.tMin, out.tMax = tMin, tMax
++    local vMin, vMax
++    for _, band in ipairs(BANDS) do
++        local points = {}
++        for _, sample in ipairs(samples) do
++            local v = sampleValue(sample, band.key)
++            local t = sampleTime(sample)
++            if v and type(t) == "number" then
++                points[#points + 1] = { t = t, v = v }
++                if not vMin or v < vMin then vMin = v end
++                if not vMax or v > vMax then vMax = v end
++                out.hasData = true
++            end
++        end
++        out.series[band.key] = points
++    end
++    out.vMin, out.vMax = vMin, vMax
++    return out
++end
++
++-- Sprites and curves for the chart --------------------------------------------------------
++local function getSprite(chart)
++    local index = chart.used + 1
++    chart.used = index
++    local sprite = chart.sprites[index]
++    if not sprite then
++        sprite = chart.plot:CreateTexture(nil, "OVERLAY")
++        chart.sprites[index] = sprite
++    end
++    sprite:Show()
++    return sprite
++end
++
++local function setRotation(sprite, angle)
++    if type(sprite.SetRotation) ~= "function" then return false end
++    local ok = pcall(sprite.SetRotation, sprite, angle)
++    return ok
++end
++
++local function resetRotation(sprite)
++    if type(sprite.SetRotation) == "function" then pcall(sprite.SetRotation, sprite, 0) end
++end
++
++local function addCurve(chart, x1, y1, x2, y2, color, thickness)
++    local dx, dy = x2 - x1, y2 - y1
++    if math.abs(dx) < 0.05 and math.abs(dy) < 0.05 then return end
++    local sprite = getSprite(chart)
++    sprite:SetColorTexture(color[1], color[2], color[3], 1)
++    sprite:ClearAllPoints()
++    if chart.rotation ~= false then
++        local length = math.sqrt(dx * dx + dy * dy)
++        if length < 0.05 then return end
++        sprite:SetPoint("CENTER", chart.plot, "TOPLEFT", (x1 + x2) * 0.5, -(y1 + y2) * 0.5)
++        sprite:SetSize(length, thickness)
++        if setRotation(sprite, atan2(dy, dx)) then
++            chart.rotation = true
++            return
++        end
++        chart.rotation = false
++    end
++    -- Fallback for clients without Texture:SetRotation: step line segments.
++    resetRotation(sprite)
++    if math.abs(dx) >= math.abs(dy) then
++        sprite:SetPoint("CENTER", chart.plot, "TOPLEFT", (x1 + x2) * 0.5, -y1)
++        sprite:SetSize(math.max(0.5, math.abs(dx)), thickness)
++        if math.abs(dy) >= 0.5 then
++            local vertical = getSprite(chart)
++            vertical:SetColorTexture(color[1], color[2], color[3], 1)
++            resetRotation(vertical)
++            vertical:ClearAllPoints()
++            vertical:SetPoint("CENTER", chart.plot, "TOPLEFT", x2, -(y1 + y2) * 0.5)
++            vertical:SetSize(thickness, math.abs(dy))
++        end
++    else
++        sprite:SetPoint("CENTER", chart.plot, "TOPLEFT", x1, -(y1 + y2) * 0.5)
++        sprite:SetSize(thickness, math.max(0.5, math.abs(dy)))
++        if math.abs(dx) >= 0.5 then
++            local horizontal = getSprite(chart)
++            horizontal:SetColorTexture(color[1], color[2], color[3], 1)
++            resetRotation(horizontal)
++            horizontal:ClearAllPoints()
++            horizontal:SetPoint("CENTER", chart.plot, "TOPLEFT", (x1 + x2) * 0.5, -y2)
++            horizontal:SetSize(math.max(0.5, math.abs(dx)), thickness)
++        end
++    end
++end
++
++local function addDot(chart, x, y, size, color)
++    local sprite = getSprite(chart)
++    sprite:SetColorTexture(color[1], color[2], color[3], 1)
++    resetRotation(sprite)
++    sprite:ClearAllPoints()
++    sprite:SetPoint("CENTER", chart.plot, "TOPLEFT", x, -y)
++    sprite:SetSize(size, size)
++end
++
++local function createChart(self)
++    local UI = ns.UI
++    local chart = CreateFrame("Frame", nil, self.window)
++    self.chart = chart
++    UI:Box(chart, 0.35)
++    chart.plot = CreateFrame("Frame", nil, chart)
++    chart.grid = {}
++    for i = 1, 5 do
++        local line = chart.plot:CreateTexture(nil, "BACKGROUND")
++        line:SetColorTexture(0.83, 0.65, 0.25, 0.16)
++        chart.grid[i] = line
++    end
++    chart.emptyText = UI:Text(chart, "MAT_CHART_EMPTY", "CENTER")
++    chart.emptyText:SetTextColor(0.7, 0.68, 0.62)
++    chart.emptyText:SetWordWrap(true)
++    chart.emptyText:SetNonSpaceWrap(true)
++    chart.maxLabel = UI:Text(chart, nil, "RIGHT")
++    chart.maxLabel:SetTextColor(0.82, 0.8, 0.74)
++    chart.maxLabel:SetWordWrap(false)
++    chart.minLabel = UI:Text(chart, nil, "RIGHT")
++    chart.minLabel:SetTextColor(0.82, 0.8, 0.74)
++    chart.minLabel:SetWordWrap(false)
++    chart.startLabel = UI:Text(chart, nil, "LEFT")
++    chart.startLabel:SetTextColor(0.65, 0.63, 0.58)
++    chart.startLabel:SetWordWrap(false)
++    chart.endLabel = UI:Text(chart, nil, "RIGHT")
++    chart.endLabel:SetTextColor(0.65, 0.63, 0.58)
++    chart.endLabel:SetWordWrap(false)
++    chart.sprites = {}
++    chart.used = 0
++    chart.rotation = nil
++end
++
++function Materials:DrawChart(chartW, chartH)
++    local chart = self.chart
++    if not chart then return end
++    local fs = ns.UI.fs
++    local pad = math.max(3, fs * 0.25)
++    local lineH = fs + 1
++    local axisW = math.ceil(fs * 5.4)
++    local plotX = pad + axisW
++    local plotW = math.max(10, chartW - plotX - pad)
++    local plotY = pad
++    local plotH = math.max(fs * 3, chartH - plotY - lineH - pad)
++    chart.plot:ClearAllPoints()
++    chart.plot:SetPoint("TOPLEFT", chart, "TOPLEFT", plotX, -plotY)
++    chart.plot:SetSize(plotW, plotH)
++    chart.used = 0
++
++    local data = self.chartData
++    if not data or not data.hasData or not data.vMin or not data.vMax then
++        for _, line in ipairs(chart.grid) do line:Hide() end
++        chart.maxLabel:Hide()
++        chart.minLabel:Hide()
++        chart.startLabel:Hide()
++        chart.endLabel:Hide()
++        chart.emptyText:ClearAllPoints()
++        chart.emptyText:SetPoint("CENTER", chart, "CENTER", 0, 0)
++        chart.emptyText:SetSize(math.max(10, chartW - 2 * pad), lineH * 2)
++        chart.emptyText:Show()
++        for i = 1, #chart.sprites do chart.sprites[i]:Hide() end
++        return
++    end
++    chart.emptyText:Hide()
++
++    local lo, hi = data.vMin, data.vMax
++    if hi <= lo then
++        local delta = math.max(1, lo * 0.05)
++        lo = math.max(0, lo - delta)
++        hi = hi + delta
++    end
++    local spanPad = (hi - lo) * 0.08
++    lo = math.max(0, lo - spanPad)
++    hi = hi + spanPad
++    if hi <= lo then hi = lo + 1 end
++
++    -- Grid lines.
++    for i, line in ipairs(chart.grid) do
++        local ratio = (i - 1) / (#chart.grid - 1)
++        line:Show()
++        line:ClearAllPoints()
++        line:SetPoint("TOPLEFT", chart.plot, "TOPLEFT", 0, -ratio * plotH)
++        line:SetSize(plotW, 1)
++    end
++
++    -- Axis and time labels.
++    chart.maxLabel:ClearAllPoints()
++    chart.maxLabel:SetPoint("TOPRIGHT", chart.plot, "TOPLEFT", -2, 0)
++    chart.maxLabel:SetSize(math.max(1, axisW - 2), lineH)
++    chart.maxLabel:SetText(priceText(hi))
++    chart.maxLabel:Show()
++    chart.minLabel:ClearAllPoints()
++    chart.minLabel:SetPoint("BOTTOMRIGHT", chart.plot, "BOTTOMLEFT", -2, 0)
++    chart.minLabel:SetSize(math.max(1, axisW - 2), lineH)
++    chart.minLabel:SetText(priceText(lo))
++    chart.minLabel:Show()
++    chart.startLabel:ClearAllPoints()
++    chart.startLabel:SetPoint("TOPLEFT", chart.plot, "BOTTOMLEFT", 0, -2)
++    chart.startLabel:SetSize(math.max(1, plotW * 0.5), lineH)
++    chart.startLabel:SetText(formatTime(data.tMin))
++    chart.startLabel:Show()
++    chart.endLabel:ClearAllPoints()
++    chart.endLabel:SetPoint("TOPRIGHT", chart.plot, "BOTTOMRIGHT", 0, -2)
++    chart.endLabel:SetSize(math.max(1, plotW * 0.5), lineH)
++    chart.endLabel:SetText(formatTime(data.tMax))
++    chart.endLabel:Show()
++
++    local hasTimeSpan = type(data.tMin) == "number" and type(data.tMax) == "number"
++        and data.tMax > data.tMin
++    local thickness = math.max(1, math.floor(fs * 0.16 + 0.5))
++    local dotSize = math.max(2, fs * 0.28)
++
++    -- Draw the widest band first so the lowest-price curve stays on top.
++    for bandIndex = #BANDS, 1, -1 do
++        local band = BANDS[bandIndex]
++        local points = data.series[band.key]
++        if points and #points > 0 then
++            local coords = {}
++            for index, point in ipairs(points) do
++                local x
++                if hasTimeSpan then
++                    x = (point.t - data.tMin) / (data.tMax - data.tMin) * plotW
++                elseif #points > 1 then
++                    x = (index - 1) / (#points - 1) * plotW
++                else
++                    x = plotW * 0.5
++                end
++                local y = (hi - point.v) / (hi - lo) * plotH
++                coords[#coords + 1] = { x = x, y = y }
++            end
++            for i = 2, #coords do
++                local a, b = coords[i - 1], coords[i]
++                addCurve(chart, a.x, a.y, b.x, b.y, band.color, thickness)
++            end
++            if #coords <= 16 then
++                for _, c in ipairs(coords) do addDot(chart, c.x, c.y, dotSize, band.color) end
++            else
++                local last = coords[#coords]
++                addDot(chart, last.x, last.y, dotSize, band.color)
++            end
++        end
++    end
++    for i = chart.used + 1, #chart.sprites do chart.sprites[i]:Hide() end
++end
++
++local function createRow(self)
++    local UI = ns.UI
++    local card = CreateFrame("Frame", nil, self.frame)
++    UI:Box(card, 0.36)
++    card.sel = card:CreateTexture(nil, "BACKGROUND", nil, 1)
++    card.sel:SetColorTexture(1, 0.82, 0, 0.12)
++    card.sel:SetAllPoints()
++    card.sel:Hide()
++
++    local head = CreateFrame("Button", nil, card)
++    head:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
++    head.icon = head:CreateTexture(nil, "ARTWORK")
++    head.name = UI:Text(head)
++    head.name:SetTextColor(1, 0.9, 0.65)
++    head.name:SetWordWrap(false)
++    head.meta = UI:Text(head, nil, "RIGHT")
++    head.meta:SetTextColor(0.75, 0.72, 0.65)
++    head.meta:SetWordWrap(false)
++    head.arrow = UI:Text(head, nil, "CENTER")
++    head.arrow:SetTextColor(1, 0.82, 0)
++    head:SetScript("OnClick", function(self2)
++        local id = self2.itemID
++        if not id then return end
++        if Materials.selected == id then
++            Materials.selected = nil
++        else
++            Materials.selected = id
++        end
++        if ns.UI and ns.UI.Relayout then ns.UI:Relayout() end
++    end)
++    head:SetScript("OnEnter", function(self2)
++        if not self2.itemName or not GameTooltip then return end
++        GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
++        GameTooltip:SetText(self2.itemName, 1, 0.82, 0)
++        if self2.sampleCount then
++            GameTooltip:AddLine(L.MAT_SAMPLES:format(self2.sampleCount), 1, 1, 1, true)
++        end
++        GameTooltip:AddLine(L.MAT_CLICK_HINT, 1, 1, 1, true)
++        GameTooltip:Show()
++    end)
++    head:SetScript("OnLeave", function()
++        if GameTooltip and GameTooltip:IsOwned(head) then GameTooltip:Hide() end
++    end)
++
++    local barFrame = CreateFrame("Frame", nil, card)
++    local cells = {}
++    for index, band in ipairs(BANDS) do
++        local cell = CreateFrame("Frame", nil, barFrame)
++        cell.band = band
++        cell.label = UI:Text(cell, band.label)
++        cell.label:SetTextColor(0.82, 0.8, 0.74)
++        cell.label:SetWordWrap(false)
++        cell.value = UI:Text(cell, nil, "RIGHT")
++        cell.value:SetTextColor(1, 0.95, 0.85)
++        cell.value:SetWordWrap(false)
++        cell.bg = cell:CreateTexture(nil, "BACKGROUND")
++        cell.bg:SetColorTexture(0.15, 0.15, 0.15, 0.85)
++        cell.fill = cell:CreateTexture(nil, "ARTWORK")
++        cell.fill:SetColorTexture(band.color[1], band.color[2], band.color[3], 0.92)
++        cells[index] = cell
++    end
++    card.head = head
++    card.barFrame = barFrame
++    card.cells = cells
++    self.rows[#self.rows + 1] = card
++    return card
++end
++
++local function createHistHeader(self)
++    local UI = ns.UI
++    local header = CreateFrame("Frame", nil, self.window)
++    header.labels = {}
++    for i, key in ipairs(HISTORY_COLUMNS) do
++        local label = UI:Text(header, key, i == 1 and "LEFT" or "RIGHT")
++        label:SetTextColor(1, 0.82, 0)
++        label:SetWordWrap(false)
++        header.labels[i] = label
++    end
++    self.histHeader = header
++    self.histLine = UI:Rule(self.window, 0.45)
++    self.histLine:Hide()
++    header:Hide()
++    return header
++end
++
++local function createHistRow(self)
++    local UI = ns.UI
++    local row = CreateFrame("Frame", nil, self.histContent)
++    row.cells = {}
++    for i = 1, #HISTORY_COLUMNS do
++        local text = UI:Text(row, nil, i == 1 and "LEFT" or "RIGHT")
++        text:SetWordWrap(false)
++        text:SetTextColor(0.88, 0.86, 0.8)
++        row.cells[i] = text
++    end
++    row.rule = UI:Rule(row, 0.12)
++    self.histRows[#self.histRows + 1] = row
++    return row
++end
++
++local function createWindow(self, parent)
++    local UI = ns.UI
++    local windowParent = (UI.panel) or parent
++    local window = CreateFrame("Frame", nil, windowParent)
++    window:EnableMouse(true)
++    if window.SetFrameStrata then window:SetFrameStrata("HIGH") end
++    UI:Box(window, 0.97)
++    window:Hide()
++    self.window = window
++
++    self.winIcon = window:CreateTexture(nil, "ARTWORK")
++    self.winTitle = UI:Text(window)
++    self.winTitle:SetTextColor(1, 0.9, 0.65)
++    self.winTitle:SetWordWrap(false)
++    self.winMeta = UI:Text(window, nil, "RIGHT")
++    self.winMeta:SetTextColor(0.75, 0.72, 0.65)
++    self.winMeta:SetWordWrap(false)
++
++    local close = CreateFrame("Button", nil, window)
++    close:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
++    close.text = UI:Text(close, nil, "CENTER")
++    close.text:SetText("X")
++    close.text:SetTextColor(0.95, 0.8, 0.5)
++    close:SetScript("OnClick", function()
++        Materials.selected = nil
++        if ns.UI and ns.UI.Relayout then ns.UI:Relayout() end
++    end)
++    self.winClose = close
++
++    createChart(self)
++
++    self.legend = {}
++    for i, band in ipairs(BANDS) do
++        local swatch = window:CreateTexture(nil, "ARTWORK")
++        swatch:SetColorTexture(band.color[1], band.color[2], band.color[3], 1)
++        local text = UI:Text(window, band.label)
++        text:SetTextColor(band.color[1], band.color[2], band.color[3])
++        text:SetWordWrap(false)
++        self.legend[i] = { swatch = swatch, text = text }
++    end
++
++    self.histScroll = CreateFrame("ScrollFrame", nil, window)
++    self.histScroll:EnableMouseWheel(true)
++    self.histScroll:SetScript("OnMouseWheel", function(_, delta)
++        Materials:ScrollHistory((delta or 0) * (Materials.histRowStep or 16) * 3)
++    end)
++    self.histContent = CreateFrame("Frame", nil, self.histScroll)
++    self.histScroll:SetScrollChild(self.histContent)
++    self.histContent:SetSize(100, 100)
++    self.histSlider = UI:VSlider(window, function(v)
++        if Materials.histScroll then Materials.histScroll:SetVerticalScroll(v) end
++    end)
++    self.histSlider:SetWidth(math.max(10, UI.fs * 1.1))
++end
++
++function Materials:ScrollHistory(delta)
++    local scroll = self.histScroll
++    if not scroll then return end
++    local maxScroll = self.histMaxScroll or 0
++    if maxScroll <= 0 then return end
++    local current = scroll.GetVerticalScroll and scroll:GetVerticalScroll() or self.histOffset or 0
++    local value = math.max(0, math.min(maxScroll, current + (delta or 0)))
++    self.histOffset = value
++    if self.histSlider then self.histSlider:SetValue(value) end
++    scroll:SetVerticalScroll(value)
++end
++
++function Materials:Create(parent)
++    self.frame = CreateFrame("Frame", nil, parent)
++    local UI = ns.UI
++    self.hint = UI:Text(self.frame, "MAT_HINT")
++    self.hint:SetTextColor(0.84, 0.78, 0.62)
++    self.hint:SetWordWrap(true)
++    self.hint:SetNonSpaceWrap(true)
++    self.empty = UI:Text(self.frame, "MAT_EMPTY", "CENTER")
++    self.empty:SetTextColor(0.7, 0.7, 0.7)
++    self.empty:SetWordWrap(true)
++    self.empty:SetNonSpaceWrap(true)
++    self.empty:Hide()
++    createWindow(self, parent)
++    createHistHeader(self)
++    return self.frame
++end
++
++-- Updates widget texts and visibility. Returns true when something changed and the
++-- tab needs to be laid out again.
++function Materials:Refresh()
++    if not self.frame then return false end
++    local key = ns.Prices.MarketKey and ns.Prices.MarketKey() or ""
++    local version = ns.Prices.historyVersion or 0
++    local language = ns.language
++    if self.refreshedMarket == key and self.refreshedVersion == version
++        and self.refreshedSelection == self.selected and self.refreshedLanguage == language then
++        return false
++    end
++    self.refreshedMarket, self.refreshedVersion = key, version
++    self.refreshedSelection, self.refreshedLanguage = self.selected, language
++
++    local list = collectData()
++    self.data = list
++    if self.selected then
++        local found = false
++        for _, entry in ipairs(list) do
++            if entry.id == self.selected then found = true break end
++        end
++        if not found then self.selected = nil end
++    end
++
++    for index, entry in ipairs(list) do
++        local row = self.rows[index] or createRow(self)
++        row:Show()
++        row.itemID = entry.id
++        local head, latest = row.head, entry.latest
++        head.itemID = entry.id
++        head.itemName = entry.name
++        head.sampleCount = #entry.samples
++        head.name:SetText(entry.name)
++        if entry.icon then
++            head.icon:SetTexture(entry.icon)
++            head.icon:Show()
++        else
++            head.icon:Hide()
++        end
++        head.meta:SetText(formatTime(sampleTime(latest)))
++        head.arrow:SetText(self.selected == entry.id and "-" or "+")
++        row.sel:SetShown(self.selected == entry.id)
++
++        local values = {
++            min = sampleMin(latest),
++            p5 = latest.p5, p10 = latest.p10, p15 = latest.p15, p20 = latest.p20,
++        }
++        local maxValue = 0
++        for _, band in ipairs(BANDS) do
++            local v = values[band.key]
++            if type(v) == "number" and v > maxValue then maxValue = v end
++        end
++        for i, cell in ipairs(row.cells) do
++            local v = values[BANDS[i].key]
++            cell.value:SetText(priceText(v))
++            cell.ratio = (type(v) == "number" and maxValue > 0) and (v / maxValue) or 0
++        end
++        row.entry = entry
++    end
++    for index = #list + 1, #self.rows do
++        self.rows[index]:Hide()
++    end
++
++    if self.shownSelection ~= self.selected then
++        self.shownSelection = self.selected
++        self.histOffset = 0
++        if self.histSlider then self.histSlider:SetValue(0) end
++        if self.histScroll then self.histScroll:SetVerticalScroll(0) end
++    end
++
++    self.empty:SetShown(#list == 0)
++    local selectedEntry
++    for _, entry in ipairs(list) do
++        if entry.id == self.selected then selectedEntry = entry break end
++    end
++    self.selectedEntry = selectedEntry
++    if selectedEntry then
++        self.winTitle:SetText(selectedEntry.name)
++        if selectedEntry.icon then
++            self.winIcon:SetTexture(selectedEntry.icon)
++            self.winIcon:Show()
++        else
++            self.winIcon:Hide()
++        end
++        self.winMeta:SetText(L.MAT_SAMPLES:format(#selectedEntry.samples))
++        self.chartData = buildChartData(selectedEntry)
++        self.window:Show()
++
++        local samples = {}
++        for _, sample in ipairs(selectedEntry.samples) do samples[#samples + 1] = sample end
++        table.sort(samples, function(a, b)
++            local ta, tb = sampleTime(a), sampleTime(b)
++            if ta ~= tb then return ta > tb end
++            return a.t > b.t
++        end)
++        for index, sample in ipairs(samples) do
++            local row = self.histRows[index] or createHistRow(self)
++            row:Show()
++            row.cells[1]:SetText(formatTime(sampleTime(sample)))
++            row.cells[2]:SetText(priceText(sampleMin(sample)))
++            row.cells[3]:SetText(priceText(sample.p5))
++            row.cells[4]:SetText(priceText(sample.p10))
++            row.cells[5]:SetText(priceText(sample.p15))
++            row.cells[6]:SetText(priceText(sample.p20))
++        end
++        for index = #samples + 1, #self.histRows do
++            self.histRows[index]:Hide()
++        end
++        self.histHeader:Show()
++        self.histLine:Show()
++    else
++        self.selectedEntry = nil
++        self.chartData = nil
++        self.histHeader:Hide()
++        self.histLine:Hide()
++        for _, row in ipairs(self.histRows) do row:Hide() end
++        if self.window then self.window:Hide() end
++    end
++    return true
++end
++
++function Materials:HideWindow()
++    if self.window then self.window:Hide() end
++end
++
++-- Positions the detail window to the right of the main panel.
++function Materials:LayoutWindow()
++    local UI = ns.UI
++    local window = self.window
++    if not window then return end
++    local entry = self.selectedEntry
++    if not entry then
++        window:Hide()
++        return
++    end
++    local fs = UI.fs
++    local panel = UI.panel
++    local anchor = panel or self.frame
++    local pad = math.max(5, fs * 0.45)
++    local gap = math.max(3, fs * 0.25)
++    local lineH = fs + 1
++    local winW = math.floor(math.max(240, fs * 31))
++    local winH = math.max(fs * 32, (panel and panel.GetHeight and panel:GetHeight()) or 0)
++
++    local x = 6
++    if panel and panel.GetRight and UIParent and UIParent.GetWidth then
++        local pscale = panel.GetEffectiveScale and (panel:GetEffectiveScale() or 1) or 1
++        local uscale = UIParent.GetEffectiveScale and (UIParent:GetEffectiveScale() or 1) or 1
++        local screenW = (UIParent:GetWidth() or 0) * uscale / pscale
++        local panelRight = panel:GetRight() or 0
++        if screenW > 0 then
++            local room = screenW - panelRight - 6
++            if room < winW then
++                x = room - winW
++                if x > 6 then x = 6 end
++            end
++        end
++    end
++    window:ClearAllPoints()
++    window:SetPoint("TOPLEFT", anchor, "TOPRIGHT", x, 0)
++    window:SetSize(winW, winH)
++    window:Show()
++
++    local innerW = math.max(1, winW - 2 * pad)
++    local y = pad
++
++    -- Header: icon, material name, sample count, close button.
++    local iconSize = math.max(12, fs + 4)
++    local closeSize = math.max(12, fs + 2)
++    local titleH = math.max(iconSize, closeSize)
++    local close = self.winClose
++    close:ClearAllPoints()
++    close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -pad + 2, -(y - 2))
++    close:SetSize(closeSize, closeSize)
++    close.text:ClearAllPoints()
++    close.text:SetPoint("CENTER", close, "CENTER")
++    self.winIcon:ClearAllPoints()
++    self.winIcon:SetPoint("TOPLEFT", window, "TOPLEFT", pad, -y)
++    self.winIcon:SetSize(iconSize, iconSize)
++    local metaW = math.min(innerW * 0.35, fs * 6)
++    self.winMeta:ClearAllPoints()
++    self.winMeta:SetPoint("RIGHT", close, "LEFT", -2, 0)
++    self.winMeta:SetSize(math.max(1, metaW), lineH)
++    local titleX = pad + (entry.icon and (iconSize + 4) or 0)
++    self.winTitle:ClearAllPoints()
++    self.winTitle:SetPoint("TOPLEFT", window, "TOPLEFT", titleX, -y)
++    self.winTitle:SetSize(math.max(10, innerW - (titleX - pad) - metaW - closeSize - 8), titleH)
++    y = y + titleH + gap
++
++    -- Top: multi-curve price chart.
++    local chartW = innerW
++    local chartH = math.floor(fs * 8.5)
++    self.chart:ClearAllPoints()
++    self.chart:SetPoint("TOPLEFT", window, "TOPLEFT", pad, -y)
++    self.chart:SetSize(chartW, chartH)
++    self.chart:Show()
++    self:DrawChart(chartW, chartH)
++    y = y + chartH + gap
++
++    -- Legend row.
++    local swSize = math.max(4, fs * 0.55)
++    local legendGap = math.max(3, fs * 0.2)
++    local legendW = math.max(10, (chartW - legendGap * 4) / 5)
++    for i, item in ipairs(self.legend) do
++        local lx = pad + (i - 1) * (legendW + legendGap)
++        item.swatch:ClearAllPoints()
++        item.swatch:SetPoint("TOPLEFT", window, "TOPLEFT", lx, -(y + (lineH - swSize) * 0.5))
++        item.swatch:SetSize(swSize, swSize)
++        item.text:ClearAllPoints()
++        item.text:SetPoint("TOPLEFT", window, "TOPLEFT", lx + swSize + 2, -y)
++        item.text:SetSize(math.max(1, legendW - swSize - 2), lineH)
++    end
++    y = y + lineH + gap
++
++    -- History header and scrollable rows.
++    local sliderW = math.max(12, fs * 1.1)
++    local tableW = math.max(1, chartW - sliderW - 2)
++    local colWidths = { tableW * 0.20, tableW * 0.16, tableW * 0.16, tableW * 0.16, tableW * 0.16, tableW * 0.16 }
++    local header = self.histHeader
++    header:ClearAllPoints()
++    header:SetPoint("TOPLEFT", window, "TOPLEFT", pad, -y)
++    header:SetSize(tableW, lineH)
++    local cx = 0
++    for i, label in ipairs(header.labels) do
++        label:ClearAllPoints()
++        label:SetPoint("TOPLEFT", header, "TOPLEFT", cx, 0)
++        label:SetSize(colWidths[i], lineH)
++        cx = cx + colWidths[i]
++    end
++    y = y + lineH + 2
++    self.histLine:ClearAllPoints()
++    self.histLine:SetPoint("TOPLEFT", window, "TOPLEFT", pad, -y)
++    self.histLine:SetSize(tableW, 1)
++    y = y + 1 + gap
++
++    local scrollY = y
++    local scrollH = math.max(fs * 4, winH - scrollY - pad)
++    local scroll = self.histScroll
++    scroll:ClearAllPoints()
++    scroll:SetPoint("TOPLEFT", window, "TOPLEFT", pad, -scrollY)
++    scroll:SetSize(tableW, scrollH)
++
++    local rowH = fs + 5
++    local samples = entry.samples
++    local contentH = math.max(1, #samples * rowH)
++    self.histRowStep = rowH
++    local content = self.histContent
++    content:SetSize(tableW, contentH)
++    for index = 1, #samples do
++        local row = self.histRows[index]
++        if row then
++            row:ClearAllPoints()
++            row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(index - 1) * rowH)
++            row:SetSize(tableW, rowH)
++            row.rule:ClearAllPoints()
++            row.rule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT")
++            row.rule:SetSize(tableW, 1)
++            local cellX = 0
++            for i, cell in ipairs(row.cells) do
++                cell:ClearAllPoints()
++                cell:SetPoint("TOPLEFT", row, "TOPLEFT", cellX, -(rowH - fs) * 0.5)
++                cell:SetSize(colWidths[i], fs + 2)
++                cellX = cellX + colWidths[i]
++            end
++        end
++    end
++
++    local maxScroll = math.max(0, contentH - scrollH)
++    self.histMaxScroll = maxScroll
++    local valued = math.max(0, math.min(maxScroll, self.histOffset or 0))
++    self.histOffset = valued
++    local slider = self.histSlider
++    slider:ClearAllPoints()
++    slider:SetPoint("TOPRIGHT", window, "TOPRIGHT", -pad, -scrollY)
++    slider:SetSize(sliderW - 2, scrollH)
++    slider:SetMinMaxValues(0, maxScroll)
++    slider:SetValueStep(math.max(1, rowH))
++    if slider.SetObeyStepOnDrag then pcall(slider.SetObeyStepOnDrag, slider, true) end
++    slider:SetValue(valued)
++    scroll:SetVerticalScroll(valued)
++    slider:SetShown(maxScroll > 0)
++end
++
++-- Positions the tab contents for the given width and returns its total height.
++function Materials:Layout(width)
++    local UI = ns.UI
++    local fs = UI.fs
++    local pad = math.max(3, fs * 0.2)
++    local gap = math.max(2, fs * 0.18)
++    local lineH = fs + 1
++    self:Refresh()
++
++    local y = 0
++    self.hint:ClearAllPoints()
++    self.hint:SetPoint("TOPLEFT", self.frame, "TOPLEFT", pad, 0)
++    self.hint:SetWidth(math.max(1, width - 2 * pad))
++    y = self.hint:GetStringHeight() + gap
++
++    local list = self.data or {}
++    if #list == 0 then
++        self.empty:ClearAllPoints()
++        self.empty:SetPoint("TOPLEFT", self.frame, "TOPLEFT", pad, -y)
++        self.empty:SetSize(math.max(1, width - 2 * pad), math.max(fs * 3, 40))
++        y = y + self.empty:GetStringHeight() + gap
++        self.frame:SetSize(width, y)
++        self:LayoutWindow()
++        return y
++    end
++
++    local cols = width >= fs * 32 and 2 or 1
++    local colGap = math.max(3, fs * 0.2)
++    local cardW = math.max(1, (width - 2 * pad - colGap * (cols - 1)) / cols)
++    local headH = fs + 4
++    local barPad = math.max(2, fs * 0.12)
++    local barH = math.max(3, math.floor(fs * 0.28))
++    local cellGap = math.max(2, fs * 0.12)
++    local cellW = math.max(10, (cardW - 2 * barPad - cellGap * 4) / 5)
++    local stacked = cellW < fs * 6
++    local cellH = stacked and (2 * lineH + barH + 2) or (lineH + barH + 2)
++    local barFrameH = cellH + 2 * barPad
++    local cardH = headH + barFrameH
++    local iconSize = math.max(12, fs)
++
++    local index = 1
++    while index <= #list do
++        for col = 1, cols do
++            local entry = list[index]
++            if not entry then break end
++            local row = self.rows[index]
++            local x = pad + (col - 1) * (cardW + colGap)
++            row:ClearAllPoints()
++            row:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x, -y)
++            row:SetSize(cardW, cardH)
++
++            local head = row.head
++            head:ClearAllPoints()
++            head:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
++            head:SetSize(cardW, headH)
++            head.icon:ClearAllPoints()
++            head.icon:SetPoint("LEFT", head, "LEFT", 3, 0)
++            head.icon:SetSize(iconSize, iconSize)
++            local arrowW = fs
++            local metaW = math.min(cardW * 0.38, fs * 8)
++            head.arrow:ClearAllPoints()
++            head.arrow:SetPoint("RIGHT", head, "RIGHT", -1, 0)
++            head.arrow:SetSize(arrowW, headH)
++            head.meta:ClearAllPoints()
++            head.meta:SetPoint("RIGHT", head, "RIGHT", -(arrowW + 1), 0)
++            head.meta:SetSize(metaW, lineH)
++            head.name:ClearAllPoints()
++            head.name:SetPoint("LEFT", head, "LEFT", iconSize + 7, 0)
++            head.name:SetSize(math.max(10, cardW - iconSize - 10 - metaW - arrowW - 2), lineH)
++
++            local barFrame = row.barFrame
++            barFrame:ClearAllPoints()
++            barFrame:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -headH)
++            barFrame:SetSize(cardW, barFrameH)
++            for i, cell in ipairs(row.cells) do
++                local bx = barPad + (i - 1) * (cellW + cellGap)
++                cell:ClearAllPoints()
++                cell:SetPoint("TOPLEFT", barFrame, "TOPLEFT", bx, -barPad)
++                cell:SetSize(cellW, cellH)
++                if stacked then
++                    cell.label:ClearAllPoints()
++                    cell.label:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
++                    cell.label:SetSize(cellW, lineH)
++                    cell.value:ClearAllPoints()
++                    cell.value:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -lineH)
++                    cell.value:SetSize(cellW, lineH)
++                    cell.bg:ClearAllPoints()
++                    cell.bg:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -(2 * lineH + 1))
++                else
++                    local labelW = math.floor(fs * 2.4)
++                    cell.label:ClearAllPoints()
++                    cell.label:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
++                    cell.label:SetSize(labelW, lineH)
++                    cell.value:ClearAllPoints()
++                    cell.value:SetPoint("TOPLEFT", cell, "TOPLEFT", labelW, 0)
++                    cell.value:SetSize(math.max(1, cellW - labelW), lineH)
++                    cell.bg:ClearAllPoints()
++                    cell.bg:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -(lineH + 1))
++                end
++                cell.bg:SetSize(cellW, barH)
++                if cell.ratio and cell.ratio > 0 then
++                    cell.fill:Show()
++                    cell.fill:ClearAllPoints()
++                    cell.fill:SetPoint("BOTTOMLEFT", cell.bg, "BOTTOMLEFT")
++                    cell.fill:SetSize(math.max(2, cellW * cell.ratio), barH)
++                else
++                    cell.fill:Hide()
++                end
++            end
++            index = index + 1
++        end
++        y = y + cardH + gap
++    end
++    y = y - gap
++    self.frame:SetSize(width, y)
++    self:LayoutWindow()
++    return y
++end
 diff --git old/Options.lua new/Options.lua
-index 93eae87..f00a24d 100644
+index 93eae87..a3a9227 100644
 --- old/Options.lua
 +++ new/Options.lua
 @@ -9,8 +9,8 @@ ns.Options = Options
@@ -486,6 +1854,538 @@ index 93eae87..f00a24d 100644
      { type = "header", key = "OPT_H_VENDOR" },
      { type = "number", opt = "minProfitVendor", key = "OPT_MINPROFIT", tip = "OPT_MINPROFIT_TIP", money = true },
      { type = "number", opt = "maxBuyVendor", key = "OPT_MAXBUY", tip = "OPT_MAXBUY_TIP", money = true, zeroOff = true },
+@@ -149,7 +151,7 @@ local function createRow(frame, spec)
+         row.label:SetNonSpaceWrap(true)
+     elseif spec.type == "button" then
+         local labelKey = spec.kind == "clearIgnored" and nil or spec.key
+-        row.button = UI:Button(frame, labelKey, spec.action or function() ns.Compat.PrintDiagnostics() end)
++        row.button = UI:Button(frame, labelKey, spec.action or function() ns.Compat.CopyDiagnostics() end)
+     else
+         row.label = UI:Text(frame, spec.key)
+         row.label:SetWordWrap(true)
+@@ -371,11 +373,14 @@ local function showExportPage(panel, page)
+     panel.page = page
+     local body = panel.pages[page]
+     local _, lines = body:gsub("\n", "\n")
+-    panel.hint:SetText(L.DE_EXPORT_HINT:format(page, #panel.pages))
++    panel.hint:SetText(panel.hintText or L.DE_EXPORT_HINT:format(page, #panel.pages))
+     panel.edit:SetHeight(math.max(panel.scroll:GetHeight(), (lines + 1) * 54))
+     panel.edit:SetText(body)
+     panel.edit:SetCursorPosition(0)
+     panel.scroll:SetVerticalScroll(0)
++    local multiple = #panel.pages > 1
++    panel.prev:SetShown(multiple)
++    panel.next:SetShown(multiple)
+     panel.prev:SetEnabled(page > 1)
+     panel.next:SetEnabled(page < #panel.pages)
+ end
+@@ -408,7 +413,7 @@ local function makeExportPanel()
+     edit:SetAutoFocus(false)
+     edit:SetFontObject(GameFontNormal)
+     edit:SetWidth(panel:GetWidth() - 55)
+-    edit:SetMaxBytes(5000)
++    edit:SetMaxBytes(20000)
+     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+     edit:SetScript("OnTextChanged", function(self, user)
+         if user then self:SetText(panel.pages[panel.page]) end
+@@ -437,9 +442,20 @@ function Options:ShowDisenchantExport()
+     local panel = self.exportPanel or makeExportPanel()
+     self.exportPanel = panel
+     panel.pages = pages
++    panel.hintText = nil
+     panel.prev:SetText(L.DE_EXPORT_PREV)
+     panel.next:SetText(L.DE_EXPORT_NEXT)
+     panel.select:SetText(L.DE_EXPORT_SELECT)
+     showExportPage(panel, 1)
+     panel:Show()
+ end
++
++function Options:ShowDiagnosticText(text)
++    local panel = self.exportPanel or makeExportPanel()
++    self.exportPanel = panel
++    panel.pages = { tostring(text or "") }
++    panel.hintText = L.DIAG_COPY_HINT or L.DE_EXPORT_HINT:format(1, 1)
++    panel.select:SetText(L.DIAG_SELECT or L.DE_EXPORT_SELECT)
++    showExportPage(panel, 1)
++    panel:Show()
++end
+diff --git old/Prices.lua new/Prices.lua
+index 57eb06f..31ed921 100644
+--- old/Prices.lua
++++ new/Prices.lua
+@@ -8,6 +8,29 @@ ns.Prices = Prices
+ local ITEM_CACHE_MAX = 2000
+ local SEEN_INVOICES_MAX = 500
+ local NEUTRAL_AH_CUT_PCT = 15
++-- Material price history used to resist short-lived buyout spikes.
++-- Samples are kept per market and material for 7 days; the baseline is their median
++-- once there are enough samples spanning a meaningful time (so one spike session
++-- cannot become its own baseline). Current prices that sit SPIKE_WARN_PCT or more
++-- above the baseline are treated as buyout spikes and valued at the baseline; normal
++-- prices stay as observed so a slowly moving market is not pinned to an old median.
++local HISTORY_WINDOW_SECONDS = 7 * 86400
++local HISTORY_SAMPLE_GAP_SECONDS = 3600
++local HISTORY_MAX_SAMPLES = 64
++local HISTORY_MIN_SAMPLES = 3
++local HISTORY_MIN_SPAN_SECONDS = 6 * 3600
++local SPIKE_WARN_PCT = 30
++-- Quantity used for the depth-aware material price: value one stack (20) of a
++-- material by walking the cheapest listing levels up to that amount, so a single
++-- cheap listing cannot define the price of a whole stack.
++local DEPTH_TARGET_QTY = 20
++-- Percentage bands above the lowest listing used by the Materials tab.
++local MATERIAL_BANDS = { 5, 10, 15, 20 }
++-- Material price bases selectable on the Disenchant tab for profit evaluation.
++local PRICE_BASES = { "safe", "min", "p5", "p10", "p15", "p20" }
++local PRICE_BASIS_SET = {}
++for _, basis in ipairs(PRICE_BASES) do PRICE_BASIS_SET[basis] = true end
++Prices.PRICE_BASES = PRICE_BASES
+ 
+ -- Market ---------------------------------------------------------------------------------
+ -- Forever has no classic realms: one auction house per ruleset and faction, plus the
+@@ -94,6 +117,7 @@ local function market(key)
+         ns.db.markets[key] = m
+     end
+     m.mats = type(m.mats) == "table" and m.mats or {}
++    m.hist = type(m.hist) == "table" and m.hist or {}
+     return m
+ end
+ 
+@@ -229,18 +253,195 @@ end
+ -- market) and Auctionator's price database. A listing price is not a sale. When both sources
+ -- are within the accepted age the lower one is used, so a single expensive listing cannot
+ -- create a hit while the database knows a lower price.
+-function Prices.SetLive(itemID, price, quantity, seenAt)
++local function recordHistory(m, itemID, price, seenAt, old, details)
++    local hist = m.hist[itemID]
++    if type(hist) ~= "table" then
++        hist = {}
++        m.hist[itemID] = hist
++    end
++    -- Carry an older saved price over as the first history sample.
++    if #hist == 0 and type(old) == "table" and type(old.p) == "number" and old.p > 0
++        and type(old.t) == "number" and seenAt > old.t
++        and seenAt - old.t <= HISTORY_WINDOW_SECONDS
++        and seenAt - old.t >= HISTORY_SAMPLE_GAP_SECONDS then
++        hist[1] = { t = old.t, p = old.p }
++    end
++    local last = hist[#hist]
++    local changed = false
++    local function applyDetails(sample)
++        if type(details) == "table" then
++            sample.min = details.min
++            sample.p5 = details.p5
++            sample.p10 = details.p10
++            sample.p15 = details.p15
++            sample.p20 = details.p20
++        end
++    end
++    if not last or seenAt - (last.t or 0) >= HISTORY_SAMPLE_GAP_SECONDS then
++        local sample = { t = seenAt, u = seenAt, p = price }
++        applyDetails(sample)
++        hist[#hist + 1] = sample
++        changed = true
++    else
++        -- One bucket per hour: keep the bucket start time for the baseline span,
++        -- but refresh its price/bands with the newest material scan in this hour.
++        -- Plain offer-scan observations (no details) do not overwrite the bucket.
++        if type(details) == "table" then
++            last.p = price
++            last.u = seenAt
++            applyDetails(last)
++            changed = true
++        end
++    end
++    local cutoff = seenAt - HISTORY_WINDOW_SECONDS
++    local kept = {}
++    for _, sample in ipairs(hist) do
++        if type(sample) == "table" and type(sample.p) == "number" and sample.p > 0
++            and type(sample.t) == "number" and sample.t >= cutoff then
++            kept[#kept + 1] = sample
++        end
++    end
++    while #kept > HISTORY_MAX_SAMPLES do table.remove(kept, 1) end
++    m.hist[itemID] = kept
++    if changed then
++        Prices.historyVersion = (Prices.historyVersion or 0) + 1
++    end
++end
++
++function Prices.SetLive(itemID, price, quantity, seenAt, details)
+     if type(price) ~= "number" or price <= 0 then return false end
+     seenAt = seenAt or time()
+-    local mats = market().mats
++    local m = market()
++    local mats = m.mats
+     local old = mats[itemID]
+     -- An observation never replaces a newer one, re-evaluating an entry does not renew its age.
+     if old and (old.t or 0) >= seenAt then return false end
+     local changed = not old or old.p ~= price
++    recordHistory(m, itemID, price, seenAt, old, details)
+     mats[itemID] = { p = price, q = quantity or 0, t = seenAt }
+     return changed
+ end
+ 
++-- Median of this market's recent samples for itemID. Returns nil until the history
++-- covers at least HISTORY_MIN_SAMPLES observations over HISTORY_MIN_SPAN_SECONDS.
++-- Returns baseline, sample count, timestamp of the newest sample.
++function Prices.Baseline(m, itemID)
++    local hist = m and type(m.hist) == "table" and m.hist[itemID]
++    if type(hist) ~= "table" then return nil end
++    local nowWall = time()
++    local cutoff = nowWall - HISTORY_WINDOW_SECONDS
++    local prices, latest, earliest = {}, nil, nil
++    for _, sample in ipairs(hist) do
++        if type(sample) == "table" and type(sample.p) == "number" and sample.p > 0
++            and type(sample.t) == "number" and sample.t >= cutoff then
++            prices[#prices + 1] = sample.p
++            if not latest or sample.t > latest then latest = sample.t end
++            if not earliest or sample.t < earliest then earliest = sample.t end
++        end
++    end
++    local count = #prices
++    if count < HISTORY_MIN_SAMPLES or not earliest or not latest
++        or latest - earliest < HISTORY_MIN_SPAN_SECONDS then
++        return nil
++    end
++    table.sort(prices)
++    local mid = math.floor((count + 1) / 2)
++    local median
++    if count % 2 == 1 then
++        median = prices[mid]
++    else
++        median = (prices[mid] + prices[mid + 1]) / 2
++    end
++    median = math.floor(median + 0.5)
++    if median <= 0 then return nil end
++    return median, count, latest
++end
++
++-- Discounts a live/current material price to the historical baseline only when it
++-- is a clear spike (at least SPIKE_WARN_PCT above the baseline). Normal prices are
++-- kept as observed. Returns price, source, age, info.
++local function applyBaseline(price, source, age, m, itemID)
++    local baseline, samples, latest = Prices.Baseline(m, itemID)
++    if not baseline then
++        return price, source, age, { rawPrice = price, rawSource = source, rawAge = age }
++    end
++    local info = {
++        rawPrice = price, rawSource = source, rawAge = age,
++        baseline = baseline, samples = samples, latest = latest,
++    }
++    if baseline < price then
++        local raisedPct = (price - baseline) / baseline * 100
++        info.raisedPct = raisedPct
++        info.spike = raisedPct >= SPIKE_WARN_PCT
++        if info.spike then
++            info.clamped = true
++            local histAge = math.max(0, time() - (latest or time()))
++            return baseline, "history", histAge, info
++        end
++    end
++    return price, source, age, info
++end
++Prices.SPIKE_WARN_PCT = SPIKE_WARN_PCT
++
++-- Quantity-weighted price of the cheapest listing levels covering target units.
++-- levels = { { unit = copper, qty = count }, ... }. Returns nil without usable levels.
++function Prices.DepthPrice(levels, target)
++    target = type(target) == "number" and target > 0 and target or DEPTH_TARGET_QTY
++    if type(levels) ~= "table" then return nil end
++    local sorted = {}
++    for _, row in ipairs(levels) do
++        if type(row) == "table" and type(row.unit) == "number" and row.unit > 0
++            and type(row.qty) == "number" and row.qty > 0 then
++            sorted[#sorted + 1] = { unit = row.unit, qty = row.qty }
++        end
++    end
++    if #sorted == 0 then return nil end
++    table.sort(sorted, function(a, b) return a.unit < b.unit end)
++    local remaining, cost, qty = target, 0, 0
++    for _, row in ipairs(sorted) do
++        local take = math.min(row.qty, remaining)
++        cost = cost + take * row.unit
++        qty = qty + take
++        remaining = remaining - take
++        if remaining <= 0 then break end
++    end
++    if qty <= 0 then return nil end
++    return math.floor(cost / qty + 0.5)
++end
++Prices.DEPTH_TARGET_QTY = DEPTH_TARGET_QTY
++
++-- Lowest listing and, for each percentage band above it, the quantity-weighted
++-- average unit price of all listing levels inside that band.
++-- Returns { min = copper, p5 = copper, p10 = copper, p15 = copper, p20 = copper } or nil.
++function Prices.BandPrices(levels)
++    if type(levels) ~= "table" then return nil end
++    local sorted = {}
++    for _, row in ipairs(levels) do
++        if type(row) == "table" and type(row.unit) == "number" and row.unit > 0
++            and type(row.qty) == "number" and row.qty > 0 then
++            sorted[#sorted + 1] = { unit = row.unit, qty = row.qty }
++        end
++    end
++    if #sorted == 0 then return nil end
++    table.sort(sorted, function(a, b) return a.unit < b.unit end)
++    local minPrice = sorted[1].unit
++    local out = { min = minPrice }
++    for _, pct in ipairs(MATERIAL_BANDS) do
++        local cap = minPrice * (100 + pct) / 100
++        local cost, qty = 0, 0
++        for _, row in ipairs(sorted) do
++            if row.unit > cap + 1e-6 then break end
++            cost = cost + row.unit * row.qty
++            qty = qty + row.qty
++        end
++        if qty > 0 then
++            out["p" .. pct] = math.floor(cost / qty + 0.5)
++        end
++    end
++    return out
++end
++Prices.MATERIAL_BANDS = MATERIAL_BANDS
++
+ function Prices.AuctionatorPrice(itemID)
+     local A = rawget(_G, "Auctionator")
+     local api = type(A) == "table" and type(A.API) == "table" and A.API.v1
+@@ -255,31 +456,221 @@ function Prices.AuctionatorPrice(itemID)
+     return price, age
+ end
+ 
+--- Returns price, source ("scan" | "auctionator" | "faction"), age in seconds. nil plus reason when no
+--- price within the accepted age exists: "missing" or "too_old".
++local function historySampleTime(sample)
++    if type(sample.u) == "number" then return sample.u end
++    return sample.t
++end
++
++local function historySampleValue(sample, key)
++    local v = sample[key]
++    if type(v) == "number" and v > 0 then return v end
++    return nil
++end
++
++local function latestHistoryValue(m, itemID, key, maxAge)
++    local hist = m and type(m.hist) == "table" and m.hist[itemID]
++    if type(hist) ~= "table" then return nil end
++    local nowWall = time()
++    local cutoff = nowWall - maxAge
++    local best, bestTime, fallback, fallbackTime
++    for _, sample in ipairs(hist) do
++        if type(sample) == "table" then
++            local st = historySampleTime(sample)
++            if type(st) == "number" and st >= cutoff then
++                local v = historySampleValue(sample, key)
++                if v and (not bestTime or st >= bestTime) then
++                    best, bestTime = v, st
++                end
++                -- Old samples created before band prices existed only carry p.
++                if key == "min" and type(sample.p) == "number" and sample.p > 0
++                    and (not fallbackTime or st >= fallbackTime) then
++                    fallback, fallbackTime = sample.p, st
++                end
++            end
++        end
++    end
++    if best then return best, math.max(0, nowWall - bestTime) end
++    if fallback then return fallback, math.max(0, nowWall - fallbackTime) end
++end
++
++local function quoteBasisValue(quote, basis)
++    if type(quote) ~= "table" then return nil end
++    if basis == "min" then
++        if type(quote.minPrice) == "number" and quote.minPrice > 0 then return quote.minPrice end
++        if type(quote.bands) == "table" and type(quote.bands.min) == "number" and quote.bands.min > 0 then
++            return quote.bands.min
++        end
++    elseif type(quote.bands) == "table" and type(quote.bands[basis]) == "number" and quote.bands[basis] > 0 then
++        return quote.bands[basis]
++    end
++    return nil
++end
++
++function Prices.PriceBasisLabel(basis)
++    if basis == "min" then return L.MAT_LOWEST or "min" end
++    if basis == "p5" then return L.MAT_P5 or "+5%" end
++    if basis == "p10" then return L.MAT_P10 or "+10%" end
++    if basis == "p15" then return L.MAT_P15 or "+15%" end
++    if basis == "p20" then return L.MAT_P20 or "+20%" end
++    return L.DE_BASIS_SAFE or "safe"
++end
++
++-- True when at least one quote or history sample for the current market has
++-- data for the selected basis. Used to fetch a material scan on demand.
++function Prices.HasDataForBasis(basis)
++    if type(basis) ~= "string" or basis == "safe" or not PRICE_BASIS_SET[basis] then return true end
++    local function sampleHas(sample)
++        if type(sample) ~= "table" then return false end
++        if basis == "min" then
++            if type(sample.min) == "number" and sample.min > 0 then return true end
++            return type(sample.p) == "number" and sample.p > 0
++        end
++        return type(sample[basis]) == "number" and sample[basis] > 0
++    end
++    local neutralFaction = Prices.UsingFactionPricesInNeutral()
++    if not neutralFaction and ns.Scan and type(ns.Scan.materialQuotes) == "table" then
++        for _, quote in pairs(ns.Scan.materialQuotes) do
++            if type(quote) == "table" and quoteBasisValue(quote, basis) then return true end
++        end
++    end
++    local m = neutralFaction and market(Prices.FactionMarketKey()) or market()
++    if not m then return false end
++    if type(m.hist) == "table" then
++        for _, hist in pairs(m.hist) do
++            if type(hist) == "table" then
++                for _, sample in ipairs(hist) do
++                    if sampleHas(sample) then return true end
++                end
++            end
++        end
++    end
++    if type(m.mats) == "table" then
++        for _, entry in pairs(m.mats) do
++            if type(entry) == "table" then
++                if basis == "min" and type(entry.p) == "number" and entry.p > 0 then return true end
++                if type(entry[basis]) == "number" and entry[basis] > 0 then return true end
++            end
++        end
++    end
++    return false
++end
++
++local function rawMaterialPrice(itemID, maxAge, m, sourceTag)
++    local quote = sourceTag == "scan" and ns.ahOpen and ns.Scan and ns.Scan.materialQuotes[itemID] or nil
++    if quote then
++        local qt = type(quote.time) == "number" and quote.time or GetTime()
++        local age = GetTime() - qt
++        if age <= maxAge then
++            if type(quote.price) == "number" and quote.price > 0 then return quote.price, sourceTag, age end
++            if type(quote.minPrice) == "number" and quote.minPrice > 0 then return quote.minPrice, sourceTag, age end
++        end
++    end
++    local entry = m and m.mats and m.mats[itemID]
++    if entry and type(entry.p) == "number" and entry.p > 0 then
++        local age = time() - (entry.t or 0)
++        if age <= maxAge then return entry.p, sourceTag, age end
++    end
++    local hv, ha = latestHistoryValue(m, itemID, "p", maxAge)
++    if hv then return hv, sourceTag, ha end
++    return nil
++end
++
++-- Resolves an explicit price basis (lowest listing or a band average from the latest
++-- material scan) without the anti-spike clamp. Returns price, source, age, fallback, raised.
++-- Band bases never fall below the current raw scan price (a thin band can otherwise be
++-- lower than the weighted depth price), and a missing band falls back to that raw price
++-- instead of the conservative baseline logic.
++local function basisPrice(itemID, basis, maxAge)
++    local neutralFaction = Prices.UsingFactionPricesInNeutral()
++    local m, sourceTag
++    if neutralFaction then
++        m = market(Prices.FactionMarketKey())
++        sourceTag = "faction"
++    else
++        m = market()
++        sourceTag = "scan"
++    end
++    local liveQuote = (not neutralFaction) and ns.Scan and ns.Scan.materialQuotes[itemID] or nil
++    if liveQuote then
++        local qt = type(liveQuote.time) == "number" and liveQuote.time or GetTime()
++        if GetTime() - qt > maxAge then liveQuote = nil end
++    end
++    local exactValue, exactAge
++    if liveQuote then
++        local value = quoteBasisValue(liveQuote, basis)
++        if value then
++            exactValue = value
++            exactAge = GetTime() - (type(liveQuote.time) == "number" and liveQuote.time or GetTime())
++        end
++    end
++    if not exactValue then
++        local value, age = latestHistoryValue(m, itemID, basis, maxAge)
++        if value then exactValue, exactAge = value, age end
++    end
++    if exactValue and exactValue > 0 then
++        if basis ~= "min" then
++            local raw, rsource, rage = rawMaterialPrice(itemID, maxAge, m, sourceTag)
++            if raw and raw > exactValue then
++                return raw, rsource, rage, false, true
++            end
++        end
++        return exactValue, sourceTag, exactAge, false, false
++    end
++    local raw, rsource, rage = rawMaterialPrice(itemID, maxAge, m, sourceTag)
++    if raw then return raw, rsource, rage, true, false end
++    if sourceTag == "scan" then
++        local ap, aage = Prices.AuctionatorPrice(itemID)
++        if ap and aage and aage <= maxAge then return ap, "auctionator", aage, true, false end
++    end
++    return nil
++end
++
++-- Returns price, source ("scan" | "auctionator" | "faction" | "history"), age in seconds.
++-- nil plus reason when no price within the accepted age exists: "missing" or "too_old".
++-- The opt.dePriceBasis option selects the material price basis used for Disenchant profit.
+ function Prices.Material(itemID)
+     local maxAge = ns.opt.maxPriceAgeHours * 3600
++    local basis = (ns.opt and ns.opt.dePriceBasis) or "safe"
++    if type(basis) ~= "string" or not PRICE_BASIS_SET[basis] then basis = "safe" end
++    if basis ~= "safe" then
++        local bprice, bsource, bage, bfallback, braised = basisPrice(itemID, basis, maxAge)
++        if bprice then
++            return bprice, bsource, bage, {
++                basis = basis, rawPrice = bprice, rawSource = bsource, rawAge = bage,
++                fallback = bfallback, raised = braised,
++            }
++        end
++        -- Missing band data falls back to the standard price path below.
++    end
++    local function finish(price, source, age, m)
++        if type(price) ~= "number" or price <= 0 then return nil, "missing" end
++        local finalPrice, finalSource, finalAge, info = applyBaseline(price, source, age, m, itemID)
++        if info then info.basis = "safe" end
++        return finalPrice, finalSource, finalAge, info
++    end
+     if Prices.UsingFactionPricesInNeutral() then
+         -- In the neutral AH, evaluate disenchants strictly against saved faction AH prices
+         -- and ignore neutral live quotes as well as Auctionator's shared price database.
+-        local factionEntry = market(Prices.FactionMarketKey()).mats[itemID]
++        local fm = market(Prices.FactionMarketKey())
++        local factionEntry = fm.mats[itemID]
+         if factionEntry and type(factionEntry.p) == "number" then
+             local a = time() - (factionEntry.t or 0)
+-            if a <= maxAge then return factionEntry.p, "faction", a end
++            if a <= maxAge then return finish(factionEntry.p, "faction", a, fm) end
+             return nil, "too_old"
+         end
+         return nil, "missing"
+     end
++    local currentMarket = market()
+     local quote = ns.Scan and ns.Scan.materialQuotes[itemID]
+     if ns.ahOpen and quote then
+         if not quote.price then return nil, "missing" end
+         local age = GetTime() - quote.time
+         if age > maxAge then return nil, "too_old" end
+-        return quote.price, "scan", age
++        return finish(quote.price, "scan", age, currentMarket)
+     end
+     local best, source, age
+     local tooOld = false
+-    local own = market().mats[itemID]
++    local own = currentMarket.mats[itemID]
+     if own and type(own.p) == "number" then
+         local a = time() - (own.t or 0)
+         if a <= maxAge then best, source, age = own.p, "scan", a else tooOld = true end
+@@ -296,7 +687,7 @@ function Prices.Material(itemID)
+             end
+         end
+     end
+-    if best then return best, source, age end
++    if best then return finish(best, source, age, currentMarket) end
+     return nil, tooOld and "too_old" or "missing"
+ end
+ 
 diff --git old/README.md new/README.md
 index 0927251..248c890 100644
 --- old/README.md
@@ -509,10 +2409,172 @@ index 0927251..248c890 100644
  The top current offer is selected by default. Click any other row to select it. After a successful purchase, the next current offer is highlighted. Macro for **Buy** and **Confirm purchase**: `/click [nocombat] AHFlipForeverBuyButton LeftButton`. For commodities, press once to request a price and again once the total and **Confirm purchase** are displayed. The macro still needs a live Forever client test.
  
 diff --git old/Scan.lua new/Scan.lua
-index d4e7946..47966e0 100644
+index d4e7946..aa7cc5a 100644
 --- old/Scan.lua
 +++ new/Scan.lua
-@@ -369,6 +369,22 @@ function Scan:SortsFor(e, keyInfo)
+@@ -43,6 +43,10 @@ local MATERIAL_BATCH_SIZE = 25
+ local MATERIAL_REPLY_SECONDS = 3
+ local MATERIAL_ATTEMPTS = 3
+ local MATERIAL_QUEUE_SECONDS = 12
++local MATERIAL_DEPTH_WAIT_SECONDS = 4
++local MATERIAL_DEPTH_ATTEMPTS = 3
++local MATERIAL_DEPTH_TOTAL_SECONDS = 120
++local MATERIAL_DEPTH_MAX_ROWS = 500
+ Scan.FRESH_SECONDS = FRESH_SECONDS
+ 
+ local function resolve()
+@@ -243,6 +247,36 @@ local function notifyAutoHit(self, tab)
+     end
+ end
+ 
++local function bumpEvalStat(self, key)
++    local es = self.evalStats
++    if not es then es = {}; self.evalStats = es end
++    es[key] = (es[key] or 0) + 1
++end
++
++local function bumpEvalReason(self, reason)
++    local es = self.evalStats
++    if not es then es = {}; self.evalStats = es end
++    local reasons = es.reasons
++    if not reasons then reasons = {}; es.reasons = reasons end
++    reason = tostring(reason or "?")
++    reasons[reason] = (reasons[reason] or 0) + 1
++end
++
++local function recordEvalBest(self, info, cost, res)
++    local es = self.evalStats
++    if not es then es = {}; self.evalStats = es end
++    local best = es.best
++    if not best then best = {}; es.best = best end
++    local entry = {
++        name = info.name or tostring(info.itemID or "?"), cost = cost,
++        expectedFloor = res.expectedFloor, expected = res.expected, roi = res.roi,
++        lossProb = res.lossProbItem,
++    }
++    best[#best + 1] = entry
++    table.sort(best, function(a, b) return (a.expectedFloor or -1e18) > (b.expectedFloor or -1e18) end)
++    while #best > 3 do table.remove(best) end
++end
++
+ function Scan:EvalEntry(e)
+     if e.run ~= self.run then return end
+     e.detailScore = nil
+@@ -254,6 +288,7 @@ function Scan:EvalEntry(e)
+         p[e.key] = true
+         return
+     end
++    bumpEvalStat(self, "eval")
+     if DEData.isMaterial[e.itemID] and Prices.SetLive(e.itemID, e.minPrice, e.qty, e.wall) then
+         self:MaterialChanged(e.itemID)
+     end
+@@ -270,24 +305,53 @@ function Scan:EvalEntry(e)
+         local maxQty = cap and math.min(e.qty, math.floor(cap / e.minPrice)) or e.qty
+         if maxQty >= 1 then
+             local profit, roi = Profit.Vendor(maxQty, info.sell, maxQty * e.minPrice)
+-            if Profit.Passes(profit, roi, opt.minProfitVendor, opt.minRoiVendor) then score = info.sell - e.minPrice end
++            if Profit.Passes(profit, roi, opt.minProfitVendor, opt.minRoiVendor) then
++                score = info.sell - e.minPrice
++                bumpEvalStat(self, "vendorScore")
++            end
+         end
+     end
+     if self.mode ~= "vendor" and not ns.IsIgnored("de", e.itemID) and withinBudget(e.minPrice, opt.maxBuyDE) then
+         local lvl = (e.itemKey.itemLevel and e.itemKey.itemLevel > 0) and e.itemKey.itemLevel or info.itemLevel
+-        local res = self:EvalDE(e.key, info, e.itemID, lvl, 1, e.minPrice)
+-        local waiting = (res and (res.status == "missing_price" or res.status == "missing_deposit")) or nil
+-        if self.pendingPrice[e.key] ~= waiting then
+-            self.pendingPrice[e.key] = waiting
+-            self.dirty = true
++        local res, reason = self:EvalDE(e.key, info, e.itemID, lvl, 1, e.minPrice)
++        if not res then
++            bumpEvalStat(self, "noRule")
++            bumpEvalReason(self, reason)
++        elseif res.status ~= "ok" then
++            bumpEvalStat(self, "missing")
++            bumpEvalReason(self, res.status)
++        else
++            bumpEvalStat(self, "rule")
++            local waiting = nil
++            if self.pendingPrice[e.key] ~= waiting then
++                self.pendingPrice[e.key] = waiting
++                self.dirty = true
++            end
++            recordEvalBest(self, info, e.minPrice, res)
++            if lossPasses(res) and Profit.Passes(res.expectedFloor, res.roi, opt.minProfitDE, opt.minRoiDE) then
++                score = math.max(score or 0, res.expectedFloor)
++                bumpEvalStat(self, "deScore")
++            elseif not lossPasses(res) then
++                bumpEvalStat(self, "lossBlocked")
++                bumpEvalReason(self, "loss")
++            else
++                bumpEvalStat(self, "noPass")
++                bumpEvalReason(self, "profit")
++            end
+         end
+-        if res and res.status == "ok" and lossPasses(res)
+-            and Profit.Passes(res.expectedFloor, res.roi, opt.minProfitDE, opt.minRoiDE) then
+-            score = math.max(score or 0, res.expectedFloor)
++        if not res or res.status ~= "ok" then
++            local waiting = (res and (res.status == "missing_price" or res.status == "missing_deposit")) or nil
++            if self.pendingPrice[e.key] ~= waiting then
++                self.pendingPrice[e.key] = waiting
++                self.dirty = true
++            end
+         end
+     end
+     e.detailScore = score
+-    if score and e.scan and (self.state == "browsing" or self.state == "complete") then self:QueueDetail(e.key, nil, nil, true) end
++    if score and e.scan and (self.state == "browsing" or self.state == "complete") then
++        bumpEvalStat(self, "detailQueued")
++        self:QueueDetail(e.key, nil, nil, true)
++    end
+ end
+ 
+ function Scan:MaterialChanged(matID)
+@@ -298,6 +362,7 @@ end
+ 
+ function Scan:ReevaluateAll()
+     self.canDE = nil
++    self.evalStats = {}
+     for key in pairs(self.entries) do self:Requeue(key) end
+     for key in pairs(self.offers) do
+         if not self.entries[key] then self:Push({ t = "rebuild", key = key }) end
+@@ -317,8 +382,24 @@ ns.On("DE_OBSERVED", function(itemID, buff)
+ end)
+ 
+ -- Detail searches ------------------------------------------------------------------------
++function Scan:DetailPending(key)
++    if self.inflight and self.inflight.key == key then return true end
++    if self.detailReads and self.detailReads[key] then return true end
++    for _, job in ipairs(self.detailQ or {}) do
++        if job.key == key then return true end
++    end
++    for _, dkey in ipairs(self.deferredDetails or {}) do
++        if dkey == key then return true end
++    end
++    return false
++end
++
+ function Scan:QueueDetail(key, force, urgent, automatic, followup)
+-    if not force and self.detailQueued[key] == self.run then return end
++    if not force and self.detailQueued[key] == self.run then
++        -- A finished detail request keeps its offer; an empty/failed one or a
++        -- key re-evaluated after a strategy switch may be requested again.
++        if self.offers[key] or self:DetailPending(key) then return end
++    end
+     self.detailQueued[key] = self.run
+     if self.inflight and self.inflight.key == key then
+         if urgent then self.inflight.urgent = true end
+@@ -351,6 +432,7 @@ function Scan:RetryDetail(job, delay)
+         return true
+     end
+     self.stats.detailFailed = (self.stats.detailFailed or 0) + 1
++    self.detailQueued[job.key] = nil
+     ns.Debug("detail search gave up: " .. job.key)
+     if job.urgent then ns.Fire("OFFER_REFRESH_RESULT", job.key, false) end
+     return false
+@@ -369,6 +451,22 @@ function Scan:SortsFor(e, keyInfo)
      return { { sortOrder = SO.Buyout, reverseSort = false }, { sortOrder = SO.Bid, reverseSort = false } }
  end
  
@@ -535,7 +2597,7 @@ index d4e7946..47966e0 100644
  function Scan:PumpBrowse(t)
      if self.browseWaiting then
          if t - self.lastBrowseEvent <= 20 then return true end
-@@ -382,11 +398,7 @@ function Scan:PumpBrowse(t)
+@@ -382,11 +480,7 @@ function Scan:PumpBrowse(t)
      if self.needBrowse then
          local equipmentOnly = self.mode == "de" and not next(ns.db.deOverrides) and not next(DEData.overrides)
          local classes = equipmentOnly and DEData.equipmentClassFilters or {}
@@ -548,7 +2610,7 @@ index d4e7946..47966e0 100644
          if Adapter.SendBrowse({ searchString = "", sorts = {}, filters = filters, itemClassFilters = classes }) then
              self.needBrowse, requested = false, "initial"
          end
-@@ -404,6 +416,11 @@ end
+@@ -404,6 +498,11 @@ end
  -- Sends at most one throttled message per call, alternating browse and detail work.
  function Scan:Pump()
      if not ns.ahOpen or self.paused then return end
@@ -560,7 +2622,205 @@ index d4e7946..47966e0 100644
      if self.driver == "own" and Adapter.IsScanning() then return end
      local t = now()
      local ownBrowse = self.state == "browsing" and self.driver == "own" and not self.browseDone
-@@ -1142,6 +1159,16 @@ function Scan:PumpMaterials()
+@@ -553,6 +652,41 @@ function Scan:AddHit(tab, key, hit)
+     self:HitsChanged(tab)
+ end
+ 
++-- Multiple profitable auctions of the same item are shown as one row: the cheapest
++-- purchase is the best deal and the tooltip reports how many were merged.
++local function mergeOfferHits(list, bought)
++    if #list <= 1 then return list end
++    local byItem, out, index = {}, {}, {}
++    for _, hit in ipairs(list) do
++        if not hit.auctionID or not (bought and bought[hit.auctionID]) then
++            local group = tostring(hit.itemID or "?")
++            local cur = byItem[group]
++            if not cur then
++                hit.offerCount = 1
++                byItem[group] = hit
++                index[group] = #out + 1
++                out[#out + 1] = hit
++            else
++                cur.offerCount = (cur.offerCount or 1) + 1
++                local hp = type(hit.profit) == "number" and hit.profit or -1e18
++                local cp = type(cur.profit) == "number" and cur.profit or -1e18
++                local better = hp > cp
++                if hp == cp then
++                    better = type(hit.total) == "number" and (type(cur.total) ~= "number"
++                        or hit.total < cur.total
++                        or (hit.total == cur.total and (hit.auctionID or 0) < (cur.auctionID or 0)))
++                end
++                if better then
++                    hit.offerCount = cur.offerCount
++                    byItem[group] = hit
++                    out[index[group]] = hit
++                end
++            end
++        end
++    end
++    return out
++end
++
+ function Scan:RebuildHits(key, replacement, checkpoint)
+     local o = replacement or self.offers[key]
+     if not o then self:ClearHitsForKey(key); return end
+@@ -656,6 +790,8 @@ function Scan:RebuildHits(key, replacement, checkpoint)
+         end
+     end
+     if replacement then self.offers[key] = replacement end
++    hits.vendor = mergeOfferHits(hits.vendor, self.boughtAuctions)
++    hits.de = mergeOfferHits(hits.de, self.boughtAuctions)
+     self:ClearHitsForKey(key)
+     local ids = {}
+     for tab, list in pairs(hits) do
+@@ -789,6 +925,12 @@ end
+ function Scan:OnCommodityResults(itemID)
+     if not ns.ahOpen then return end
+     if type(itemID) ~= "number" then return end
++    if self.materialScan then
++        -- Material scan detail phase owns the search slot; read its price
++        -- levels instead of processing them as a normal offer.
++        self:OnMaterialDetail(itemID)
++        return
++    end
+     local itemKey = { itemID = itemID, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
+     local key = KeyStr(itemKey)
+     local e = self.entries[key]
+@@ -957,6 +1099,7 @@ function Scan:BeginRun(driver, mode, repeatEligible)
+     self.mode = (mode == "de" or mode == "vendor") and mode or nil
+     self.materialStatus = nil
+     self.stats = { seen = 0 }
++    self.evalStats = {}
+     self.browseDone, self.wantMore, self.gotBrowse, self.needBrowse = false, false, false, false
+     self.browseWaiting, self.detailsSinceBrowse = false, 0
+     self.browseDoneAt = nil
+@@ -1110,7 +1253,10 @@ function Scan:StartMaterials(followUpMode)
+     Adapter.CancelQueued()
+     Adapter.Probe()
+     self.materialStatus = nil
+-    self.materialScan = { ids = ids, nextIndex = 1, observed = {}, prices = {}, priced = 0, followUpMode = followUpMode }
++    local idset = {}
++    for _, id in ipairs(ids) do idset[id] = true end
++    self.materialScan = { ids = ids, idset = idset, nextIndex = 1, observed = {}, prices = {}, priced = 0,
++        followUpMode = followUpMode }
+     self:WakeTicker()
+     self:SetState(self.state)
+     return true
+@@ -1123,10 +1269,29 @@ function Scan:FinishMaterials(state)
+     Adapter.CancelQueued()
+     if state == "complete" then
+         local t, wall = now(), time()
++        local marketKey = Prices.MarketKey and Prices.MarketKey() or nil
++        local depthResults = job.depth and job.depth.results or {}
+         for itemID in pairs(job.observed) do
+             local row = job.prices[itemID]
+-            self.materialQuotes[itemID] = { price = row and row.minPrice, time = t }
+-            if row then Prices.SetLive(itemID, row.minPrice, row.totalQuantity, wall) end
++            local quotePrice, depthPrice, bands
++            if row then
++                local depth = depthResults[itemID]
++                depthPrice = depth and Prices.DepthPrice(depth.levels, Prices.DEPTH_TARGET_QTY)
++                quotePrice = depthPrice or row.minPrice
++                bands = depth and Prices.BandPrices and Prices.BandPrices(depth.levels) or nil
++            end
++            self.materialQuotes[itemID] = {
++                price = quotePrice, time = t, market = marketKey,
++                minPrice = row and row.minPrice, depthPrice = depthPrice, bands = bands,
++            }
++            if row then
++                local details = {
++                    min = bands and bands.min or row.minPrice,
++                    p5 = bands and bands.p5, p10 = bands and bands.p10,
++                    p15 = bands and bands.p15, p20 = bands and bands.p20,
++                }
++                Prices.SetLive(itemID, quotePrice, row.totalQuantity, wall, details)
++            end
+             self:MaterialChanged(itemID)
+         end
+         Prices.MarkMaterialScanDone(wall)
+@@ -1138,12 +1303,109 @@ function Scan:FinishMaterials(state)
+     end
+ end
+ 
++-- Reads the commodity price levels of one material during the detail phase.
++function Scan:OnMaterialDetail(itemID)
++    local job = self.materialScan
++    local d = job and job.depth
++    if not d or not d.pending or d.pending.id ~= itemID then return end
++    if job.idset and not job.idset[itemID] then return end
++    local levels = {}
++    local count = safe(C_AuctionHouse.GetNumCommoditySearchResults, itemID) or 0
++    if type(count) == "number" and count > 0 then
++        count = math.min(count, MATERIAL_DEPTH_MAX_ROWS)
++        for i = 1, count do
++            local r = safe(C_AuctionHouse.GetCommoditySearchResultInfo, itemID, i)
++            if type(r) == "table" and type(r.unitPrice) == "number" and r.unitPrice > 0
++                and type(r.quantity) == "number" and r.quantity > 0 then
++                levels[#levels + 1] = { unit = r.unitPrice, qty = r.quantity }
++            end
++        end
++    end
++    d.results[itemID] = { levels = levels, rows = count }
++    d.pending = nil
++    d.index = d.index + 1
++end
++
++-- Starts the second material scan phase: fetch commodity price levels so the
++-- quote can be weighted by quantity instead of the single lowest listing.
++function Scan:StartMaterialDepth(job)
++    if type(C_AuctionHouse.GetNumCommoditySearchResults) ~= "function"
++        or type(C_AuctionHouse.GetCommoditySearchResultInfo) ~= "function"
++        or type(C_AuctionHouse.SendSearchQuery) ~= "function" then
++        return false
++    end
++    local ids = {}
++    for _, id in ipairs(job.ids) do
++        if job.prices[id] then ids[#ids + 1] = id end
++    end
++    if #ids == 0 then return false end
++    job.depth = {
++        ids = ids, index = 1, tries = {}, results = {}, pending = nil,
++        deadline = now() + MATERIAL_DEPTH_TOTAL_SECONDS,
++    }
++    return true
++end
++
++function Scan:PumpMaterialDepth(job)
++    local d = job.depth
++    local t = now()
++    if d.pending then
++        if t - d.pending.sentAt < MATERIAL_DEPTH_WAIT_SECONDS then return end
++        local id = d.pending.id
++        d.pending = nil
++        if (d.tries[id] or 0) >= MATERIAL_DEPTH_ATTEMPTS then
++            d.index = d.index + 1
++        end
++    end
++    while d.index <= #d.ids and t < d.deadline do
++        local id = d.ids[d.index]
++        if d.results[id] ~= nil then
++            d.index = d.index + 1
++        else
++            local key = C_AuctionHouse.MakeItemKey(id)
++            if type(key) ~= "table" then
++                d.index = d.index + 1
++            else
++                local sorts = {}
++                local SO = Enum and Enum.AuctionHouseSortOrder
++                if SO and SO.Price then sorts = { { sortOrder = SO.Price, reverseSort = false } } end
++                local sent = Adapter.SendSearch(key, sorts, function() end)
++                if sent then
++                    d.tries[id] = (d.tries[id] or 0) + 1
++                    d.pending = { id = id, sentAt = t }
++                end
++                return
++            end
++        end
++    end
++    self:FinishMaterials(job.priced > 0 and "complete" or "failed")
++end
++
+ function Scan:PumpMaterials()
      local job = self.materialScan
      local t = now()
      local batch = job.batch
@@ -572,12 +2832,23 @@ index d4e7946..47966e0 100644
 +            batch.deadline = t + MATERIAL_QUEUE_SECONDS
 +            if batch.sentAt then batch.sentAt = t end
 +        end
++        if job.depth and job.depth.pending then
++            job.depth.pending.sentAt = t
++            job.depth.deadline = t + MATERIAL_DEPTH_TOTAL_SECONDS
++        end
++        return
++    end
++    if job.depth then
++        self:PumpMaterialDepth(job)
 +        return
 +    end
      if not batch then
          if job.nextIndex > #job.ids then
++            if self:StartMaterialDepth(job) then return end
              self:FinishMaterials(job.priced > 0 and "complete" or "failed")
-@@ -1355,7 +1382,11 @@ function Scan:Init()
+             return
+         end
+@@ -1355,7 +1617,11 @@ function Scan:Init()
      ns.On("AUCTIONATOR_SCAN", function(what, results)
          if Scan.materialScan then return end
          if what == "start" and not ns.opt.panelShown then return end
@@ -590,7 +2861,21 @@ index d4e7946..47966e0 100644
              Adapter.CancelQueued()
              local continuing = Scan.state == "browsing" or Scan.repeatTimer ~= nil
              local mode = continuing and Scan.mode or (ns.UI and ns.UI.tab)
-@@ -1422,14 +1453,17 @@ function Scan:Init()
+@@ -1389,6 +1655,13 @@ function Scan:Init()
+         end
+         if key == "repeatScan" or key == "repeatSeconds" or key == "autoScanSound" or key == "autoMaterialMinutes" then return end
+         if key ~= "fontSize" and key ~= "scanMs" and key ~= "language" and key ~= "panelShown" and key ~= "confirmIgnore" then Scan:ReevaluateAll() end
++        -- Band strategies need a material scan; if none exists yet, fetch it once
++        -- instead of leaving the Disenchant list empty with only conservative prices.
++        if key == "dePriceBasis" and ns.ahOpen and not Scan.materialScan and Scan.state ~= "browsing"
++            and ns.Prices and ns.Prices.HasDataForBasis
++            and not ns.Prices.HasDataForBasis(ns.opt.dePriceBasis or "safe") then
++            Scan:StartMaterials()
++        end
+     end)
+     ns.On("IGNORE_CHANGED", function(tab, itemID, ignored)
+         if ignored and (tab == "vendor" or tab == "de") and type(itemID) == "number" then
+@@ -1422,14 +1695,17 @@ function Scan:Init()
              if Scan.state == "browsing" then
                  Scan.repeatEligible = true
                  Scan.mode = Scan.mode or mode
@@ -615,7 +2900,7 @@ index d4e7946..47966e0 100644
          end)
      end)
 diff --git old/UI.lua new/UI.lua
-index e871872..447d48b 100644
+index e871872..46a1acd 100644
 --- old/UI.lua
 +++ new/UI.lua
 @@ -41,6 +41,13 @@ end
@@ -632,7 +2917,43 @@ index e871872..447d48b 100644
      font:SetFont(file, self.fs, flags or "")
      font:SetTextColor(1, 1, 1)
      fontGrey:SetFont(file, self.fs, flags or "")
-@@ -571,6 +578,13 @@ function UI:Create()
+@@ -478,7 +485,7 @@ function UI:Create()
+ 
+     -- Tabs
+     self.tabs = {}
+-    for _, def in ipairs({ { "de", "TAB_DE" }, { "vendor", "TAB_VENDOR" }, { "options", "TAB_OPTIONS" } }) do
++    for _, def in ipairs({ { "de", "TAB_DE" }, { "vendor", "TAB_VENDOR" }, { "materials", "TAB_MATERIALS" }, { "options", "TAB_OPTIONS" } }) do
+         local id = def[1]
+         local b = self:Button(content, def[2], function() UI:SelectTab(id) end)
+         b.id = id
+@@ -497,6 +504,26 @@ function UI:Create()
+     self:Tip(status, "TIP_STATUS_TITLE", function() return UI:StatusLong() end)
+     self.status = status
+ 
++    -- Material price basis selector shown at the top of the Disenchant tab.
++    local strategy = CreateFrame("Frame", nil, content)
++    strategy:EnableMouse(true)
++    strategy.label = self:Text(strategy, "DE_STRATEGY_LABEL")
++    strategy.label:SetJustifyV("MIDDLE")
++    strategy.button = self:Button(strategy, nil, function()
++        local list = ns.Prices and ns.Prices.PRICE_BASES or { "safe" }
++        local current = ns.opt.dePriceBasis or "safe"
++        local nextBasis = list[1]
++        for i, v in ipairs(list) do
++            if v == current then nextBasis = list[i % #list + 1] end
++        end
++        ns.SetOption("dePriceBasis", nextBasis)
++        UI:UpdateStrategy()
++        UI:Relayout()
++    end)
++    self:Tip(strategy, "DE_STRATEGY_LABEL", "TIP_DE_STRATEGY")
++    self:Tip(strategy.button, "DE_STRATEGY_LABEL", "TIP_DE_STRATEGY")
++    self.strategy = strategy
++
+     local footer = CreateFrame("Frame", nil, panel)
+     self.footer = footer
+     local footerLine = self:Rule(footer, 0.8)
+@@ -571,8 +598,16 @@ function UI:Create()
      -- This global name is the public target of the addon's /click macro.
      self.buyBtn = self:Button(footer, "BTN_BUY", function() UI:OnBuyClick() end, "AHFlipForeverBuyButton")
      self:Tip(self.buyBtn, "BTN_BUY", "TIP_BUY")
@@ -645,8 +2966,11 @@ index e871872..447d48b 100644
 +    end)
  
      self.optionsFrame = ns.Options:Create(content)
++    self.materialsFrame = ns.Materials:Create(content)
  
-@@ -613,7 +627,7 @@ function UI:MeasureColumns(listW)
+     -- Refresh at most four times per second while visible.
+     local acc = 0
+@@ -613,7 +648,7 @@ function UI:MeasureColumns(listW)
          probe:SetText(text)
          return probe:GetStringWidth()
      end
@@ -655,7 +2979,251 @@ index e871872..447d48b 100644
      local statusW = math.max(width(L.ST_STALE), width(L.ST_ESTIMATE), width(L.ST_CURRENT)) + pad
      local profitLabel = self.tab == "de" and L.COL_AVG_PROFIT or L.COL_PROFIT
      self.headers.profit.text:SetText(profitLabel)
-@@ -1836,7 +1850,12 @@ end)
+@@ -947,14 +982,19 @@ function UI:Relayout()
+     content:SetWidth(innerW)
+ 
+     for _, b in ipairs(self.tabs) do self:FitButton(b) end
+-    local optionsTab = self.tabs[3]
++    local optionsTab = self.tabs[#self.tabs]
+     optionsTab:ClearAllPoints()
+     optionsTab:SetPoint("TOPRIGHT", content, "TOPRIGHT")
+     optionsTab:SetWidth(math.min(optionsTab:GetWidth(), innerW))
+-    local tabs = { self.tabs[1], self.tabs[2] }
++    local tabs = {}
++    for i = 1, #self.tabs - 1 do tabs[#tabs + 1] = self.tabs[i] end
+     local leftWidth = innerW - optionsTab:GetWidth() - gap
+     local y = optionsTab:GetHeight()
+-    if leftWidth >= math.max(tabs[1]:GetWidth(), tabs[2]:GetWidth()) then
++    local maxLeft = 0
++    for _, b in ipairs(tabs) do
++        maxLeft = math.max(maxLeft, b:GetWidth())
++    end
++    if leftWidth >= maxLeft then
+         y = math.max(y, self:Flow(tabs, content, 0, 0, leftWidth, gap))
+     else
+         y = y + gap + self:Flow(tabs, content, 0, y + gap, innerW, gap)
+@@ -964,7 +1004,23 @@ function UI:Relayout()
+     self.tabsLine:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+     self.tabsLine:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -y)
+     y = y + gap + 1
+-    local results = self.tab ~= "options"
++    local results = self.tab ~= "options" and self.tab ~= "materials"
++    local deTab = self.tab == "de"
++    self.strategy:SetShown(deTab)
++    if deTab then
++        self:UpdateStrategy()
++        local rowH = math.max(fs + 12, self.strategy.button:GetHeight())
++        self.strategy:ClearAllPoints()
++        self.strategy:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
++        self.strategy:SetSize(innerW, rowH)
++        local btnW = self.strategy.button:GetWidth()
++        self.strategy.label:ClearAllPoints()
++        self.strategy.label:SetPoint("TOPLEFT", self.strategy, "TOPLEFT", TEXT_PAD, 0)
++        self.strategy.label:SetPoint("BOTTOMRIGHT", self.strategy, "BOTTOMRIGHT", -(btnW + TEXT_PAD + gap), 0)
++        self.strategy.button:ClearAllPoints()
++        self.strategy.button:SetPoint("TOPRIGHT", self.strategy, "TOPRIGHT", -TEXT_PAD, 0)
++        y = y + rowH + gap
++    end
+     self.status:SetShown(results)
+     self.scanBtn:SetShown(results)
+     self.autoBtn:SetShown(results)
+@@ -972,7 +1028,11 @@ function UI:Relayout()
+     self.list:SetShown(results)
+     self.detail:SetShown(results)
+     self.buyBtn:SetShown(results)
+-    self.optionsFrame:SetShown(not results)
++    self.optionsFrame:SetShown(self.tab == "options")
++    self.materialsFrame:SetShown(self.tab == "materials")
++    if self.tab ~= "materials" and ns.Materials and ns.Materials.HideWindow then
++        ns.Materials:HideWindow()
++    end
+     self.footer:SetShown(results)
+     local footerH = results and self:LayoutFooter(innerW) or 0
+     self.page:SetPoint("BOTTOMRIGHT", self.panel, "BOTTOMRIGHT", -CHROME_SIDE, CHROME_BOTTOM + footerH)
+@@ -1081,11 +1141,22 @@ function UI:Relayout()
+         contentH = y
+         self.panelH = panelH
+     else
+-        self.optionsFrame:ClearAllPoints()
+-        self.optionsFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+-        local h = ns.Options:Layout(innerW)
+-        self.optionsFrame:SetSize(innerW, h)
+-        contentH = y + h
++        local pageFrame
++        if self.tab == "materials" then
++            pageFrame = self.materialsFrame
++            pageFrame:ClearAllPoints()
++            pageFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
++            local h = ns.Materials:Layout(innerW)
++            pageFrame:SetSize(innerW, h)
++            contentH = y + h
++        else
++            pageFrame = self.optionsFrame
++            pageFrame:ClearAllPoints()
++            pageFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
++            local h = ns.Options:Layout(innerW)
++            pageFrame:SetSize(innerW, h)
++            contentH = y + h
++        end
+         self.panelH = math.max(ahH, math.min(availH, contentH + CHROME_TOP + CHROME_BOTTOM))
+     end
+     content:SetHeight(contentH)
+@@ -1098,6 +1169,9 @@ function UI:Relayout()
+         self.page:SetVerticalScroll(range)
+     end
+     self.pageRange = range
++    if self.tab == "materials" and ns.Materials and ns.Materials.LayoutWindow then
++        ns.Materials:LayoutWindow()
++    end
+     if results then self:Refresh() end
+     if self.hoverRow then self:LayoutOfferDetails() end
+     if self.ignoreConfirm and self.ignoreConfirm.frame:IsShown() then self:LayoutIgnoreConfirm() end
+@@ -1228,7 +1302,12 @@ function UI:FillRows()
+ end
+ 
+ function UI:Refresh(startAt)
+-    if not self.panel or not self.panel:IsShown() or self.tab == "options" then return end
++    if not self.panel or not self.panel:IsShown() then return end
++    if self.tab == "materials" then
++        if ns.Materials:Refresh() then self:Relayout() end
++        return
++    end
++    if self.tab == "options" then return end
+     self:BuildView()
+     self:SelectCurrentOffer(startAt)
+     local rows = self.visibleRows or 0
+@@ -1320,12 +1399,13 @@ end
+ 
+ function UI:UpdateSession()
+     if not self.sessionBar then return end
++    local results = self.tab == "de" or self.tab == "vendor"
+     local text = self:SessionShort()
+-    local wantShown = (self.tab ~= "options") and (text ~= nil)
++    local wantShown = results and (text ~= nil)
+     local wasShown = self.sessionBar:IsShown() == true
+     if text then self.sessionBar.text:SetText(text) end
+     self.sessionBar:SetShown(wantShown)
+-    if wantShown ~= wasShown and self.panel and self.panel:IsShown() and self.tab ~= "options" then
++    if wantShown ~= wasShown and self.panel and self.panel:IsShown() and results then
+         self:Relayout()
+     end
+ end
+@@ -1351,7 +1431,7 @@ function UI:StatusLong()
+ end
+ 
+ function UI:UpdateStatus()
+-    if not self.status or self.tab == "options" then return end
++    if not self.status or (self.tab ~= "de" and self.tab ~= "vendor") then return end
+     self.status.text:SetText(self:StatusShort())
+     local scanning = Scan.state == "browsing" or Scan.materialScan ~= nil
+     local scanKey = scanning and "BTN_ABORT" or "BTN_SCAN"
+@@ -1401,7 +1481,7 @@ function UI:UpdateDetail()
+ end
+ 
+ function UI:UpdateBuy()
+-    if not self.buyBtn or self.tab == "options" then return end
++    if not self.buyBtn or (self.tab ~= "de" and self.tab ~= "vendor") then return end
+     local hit = self:SelectedHit()
+     local id = self.selected[self.tab]
+     local label = Buy:Label(hit, self.tab, id)
+@@ -1600,6 +1680,9 @@ function UI:ShowOfferDetails(hit)
+     local quantity = hit.qty .. (hit.available and hit.available > 1 and (" (" .. L.TT_AVAILABLE:format(hit.available) .. ")") or "")
+     if hit.tab == "vendor" then
+         add(L.COL_QTY, quantity)
++        if hit.offerCount and hit.offerCount > 1 then
++            add(L.TT_MERGED_OFFERS:format(hit.offerCount), nil, 0.72, 0.7, 0.65)
++        end
+         add(L.COL_TOTAL, ns.Money(hit.total))
+         add(L.COL_UNIT, ns.Money(math.floor(hit.unit)))
+         add(L.TT_VENDOR_UNIT, ns.Money(hit.vendorUnit))
+@@ -1669,13 +1752,41 @@ function UI:ShowOfferDetails(hit)
+                 return names[a] < names[b]
+             end)
+             for _, id in ipairs(materials) do
+-                local _, source, age = ns.Prices.Material(id)
+-                local label = source == "scan" and L.SRC_SCAN or source == "auctionator" and L.SRC_AUCTIONATOR or source == "faction" and L.SRC_FACTION
++                local _, source, age, info = ns.Prices.Material(id)
++                local function sourceLabel(src)
++                    if src == "scan" then return L.SRC_SCAN end
++                    if src == "auctionator" then return L.SRC_AUCTIONATOR end
++                    if src == "faction" then return L.SRC_FACTION end
++                    if src == "history" then return L.SRC_HISTORY end
++                end
++                local label = sourceLabel(source)
+                 add(names[id], label and (label .. " · " .. (age and ns.Age(age) or L.TT_UNAVAILABLE)) or L.TT_UNAVAILABLE,
+                     0.95, 0.92, 0.84)
++                if info and info.basis and info.basis ~= "safe" then
++                    local basisLabel = ns.Prices.PriceBasisLabel and ns.Prices.PriceBasisLabel(info.basis) or info.basis
++                    local basisText = L.TT_PRICE_BASIS:format(basisLabel)
++                    if info.fallback and L.TT_PRICE_BASIS_FALLBACK then
++                        basisText = L.TT_PRICE_BASIS_FALLBACK:format(basisLabel)
++                    elseif info.raised and L.TT_PRICE_BASIS_RAISED then
++                        basisText = L.TT_PRICE_BASIS_RAISED:format(basisLabel)
++                    end
++                    add(basisText, nil, 0.72, 0.7, 0.65)
++                end
++                if info and info.clamped and info.rawSource then
++                    local rawLabel = sourceLabel(info.rawSource) or info.rawSource
++                    local pct = info.raisedPct or 0
++                    if info.spike then
++                        add(L.TT_MATERIAL_SPIKE:format(rawLabel, pct), nil, 1, 0.5, 0.2)
++                    else
++                        add(L.TT_MATERIAL_BASELINE:format(rawLabel, pct), nil, 0.72, 0.7, 0.65)
++                    end
++                end
+             end
+         end
+         add(L.COL_QTY, quantity).section = true
++        if hit.offerCount and hit.offerCount > 1 then
++            add(L.TT_MERGED_OFFERS:format(hit.offerCount), nil, 0.72, 0.7, 0.65)
++        end
+         add(L.TT_ITEMLEVEL, tostring(hit.itemLevel or "?"))
+         add(L.TT_BUY_TOTAL, ns.Money(hit.total))
+         if count > 1 then add(L.TT_BUY_EACH, ns.Money(costEach)) end
+@@ -1750,6 +1861,7 @@ function UI:SelectTab(id, silent)
+         self.pageSlider:SetValue(0)
+     end
+     if id == "options" then ns.Options:Refresh() end
++    if id == "materials" and ns.Materials then ns.Materials:Refresh() end
+     if not silent then self:Relayout() end
+ end
+ 
+@@ -1770,10 +1882,19 @@ function UI:Toggle(show)
+     end
+ end
+ 
++function UI:UpdateStrategy()
++    if not self.strategy or not self.strategy.button then return end
++    local basis = (ns.opt and ns.opt.dePriceBasis) or "safe"
++    local text = (ns.Prices and ns.Prices.PriceBasisLabel and ns.Prices.PriceBasisLabel(basis)) or basis
++    self.strategy.button:SetText(text)
++    self:FitButton(self.strategy.button, self.fs * 8)
++end
++
+ function UI:ApplyTexts()
+     for _, entry in ipairs(self.localized) do
+         if entry.setter then entry.setter(entry.obj, L[entry.key]) else entry.obj:SetText(L[entry.key]) end
+     end
++    self:UpdateStrategy()
+     if self.scanBtn then
+         self.scanBtn.shownKey, self.autoBtn.shownKey = nil, nil
+         self.materialBtn.shownKey, self.buyBtn.label = nil, nil
+@@ -1815,8 +1936,13 @@ ns.On("AH_CLOSED", function()
+     UI:HideHitTooltip()
+     UI:HideIgnoreConfirm()
+ end)
++ns.On("OPTION_CHANGED", function(key)
++    if UI.strategy and (key == "dePriceBasis" or key == "reset") then
++        UI:UpdateStrategy()
++    end
++end)
+ ns.On("BUY_STATE", function()
+-    if UI.detail and UI.tab ~= "options" then
++    if UI.detail and (UI.tab == "de" or UI.tab == "vendor") then
+         UI:UpdateDetail()
+         UI:UpdateBuy()
+     end
+@@ -1836,7 +1962,12 @@ end)
  ns.On("SESSION_STATS", function()
      if UI.panel then UI:UpdateSession() end
  end)
